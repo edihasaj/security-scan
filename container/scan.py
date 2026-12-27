@@ -45,6 +45,14 @@ def run(step: str, command: list[str], ok: tuple[int, ...] = (0,), timeout: int 
     return result.returncode, result.stdout + result.stderr
 
 
+def tool_versions() -> dict[str, str]:
+    versions = {}
+    for tool, argument in (("gitleaks", "version"), ("osv-scanner", "--version")):
+        found = re.search(r"\d+(?:\.\d+)+", run(tool, [tool, argument], timeout=60)[1])
+        versions[tool] = found[0] if found else ""
+    return versions
+
+
 def git(*arguments: str) -> list[str]:
     return ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.symlinks=false", *arguments]
 
@@ -164,7 +172,7 @@ def scan_clone(repo: str, clone: Path, work: Path, salt: str = "") -> dict[str, 
         raise RuntimeError("osv-scanner wrote no report")
     if read_json(past) is None or read_json(present) is None:
         raise RuntimeError("gitleaks wrote no report")
-    return {"repo": repo, "commit": commit, "finished": now(), "scanned_packages": code != OSV_NO_PACKAGES,
+    return {"repo": repo, "commit": commit, "finished": now(), "tools": tool_versions(), "scanned_packages": code != OSV_NO_PACKAGES,
             "unresolved": unresolved_files(output, clone),
             "packages": parse_osv(read_json(osv), clone),
             "secrets": parse_gitleaks(read_json(past), read_json(present), clone, salt)}

@@ -1,6 +1,6 @@
 import { summarise } from "./model.mjs";
 
-const SUMMARY = "summary1:"; // Raise the number when summarise() changes.
+const SUMMARY = "summary2:"; // Raise the number when summarise() changes.
 const MARK = "mark:";
 
 // Remembers your answers about found keys and a short summary of each report. Shares storage with the queue.

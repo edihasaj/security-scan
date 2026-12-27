@@ -20,6 +20,7 @@ isolation around them. It uses no AI.
   The order is a guess from the file and the type of key.
 - **Packages become updates.** Instead of a list of advisories, you get the next release that none of
   the known flaws affect.
+- **Every finding names its tool.** You see which scanner reported it, its version and its rule.
 - **Your answers stick.** Mark a key as replaced or not real and it is settled everywhere it was
   copied. A different key always shows up again, even in the same file and line.
 
@@ -105,7 +106,8 @@ first deploy, remove `constraints` and the bucket's `jurisdiction` in `wrangler.
 
 ## Develop
 
-`npm test` runs the Worker and scanner tests. They need no Cloudflare account.
+`npm test` runs the Worker and scanner tests, and `npm run preview` shows the pages with invented
+results. Neither needs a Cloudflare account.
 
 | File | Job |
 | --- | --- |

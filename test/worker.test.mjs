@@ -6,7 +6,7 @@ import { Desk } from "../desk.mjs";
 import { githubFetch, repositoryRead } from "../github.mjs";
 import { keyFiles, packageUpdates, standing, summarise } from "../model.mjs";
 import { details, overview } from "../page.mjs";
-import { LIMIT_MS, Queue } from "../queue.mjs";
+import { LIMIT_MS, PAUSE_MS, Queue } from "../queue.mjs";
 
 const REPO = "acme/app", ORIGIN = "https://scan.example.workers.dev";
 const report = extra => ({ repo: REPO, commit: "abc", finished: "2026-01-01T00:01:00+00:00", scanned_packages: true, packages: [], secrets: [], ...extra });
@@ -166,10 +166,27 @@ test("a container that never starts does not block the next repository", async (
   w.scanner.refuse = true;
   await w.queue.add([REPO, "acme/two"]);
   await w.queue.tick();
-  assert.ok(w.saved[REPO].error);
+  await w.queue.tick();
+  assert.deepEqual([w.log.length, w.saved[REPO]], [1, undefined], "waits before trying again");
+  for (let start = 2; start <= 5; start++) { w.wait(PAUSE_MS); await w.queue.tick(); }
+  assert.equal(w.log.filter(entry => entry.startsWith("start")).length, 5);
+  assert.match(w.saved[REPO].error, /did not start/);
   w.scanner.refuse = false;
   await w.queue.tick();
   assert.equal((await w.queue.status()).running.repo, "acme/two");
+});
+
+test("a scan goes ahead once the container can start again", async () => {
+  const w = world();
+  w.scanner.refuse = true;
+  await w.queue.add([REPO]);
+  await w.queue.tick();
+  w.scanner.refuse = false;
+  w.wait(PAUSE_MS);
+  await w.queue.tick();
+  w.scanner.job = { state: "done", repo: REPO, report: report() };
+  await w.queue.tick();
+  assert.deepEqual([w.saved[REPO].commit, w.saved[REPO].error], ["abc", undefined]);
 });
 
 test("GitHub access is limited to reading listed repositories", async () => {
@@ -262,6 +279,15 @@ test("a report saved while the overview reads an old one is not overwritten", as
   const desk = new Desk(storage, { save: async () => {}, get: async () => { await desk.save(REPO, report({ commit: "new", finished: "2027-01-01T00:00:00+00:00" })); return report(); } });
   assert.equal((await desk.overview([REPO])).summaries[REPO].finished.slice(0, 4), "2027");
   assert.equal((await desk.overview([REPO])).summaries[REPO].finished.slice(0, 4), "2027");
+});
+
+test("every finding names the tool that reported it", () => {
+  const found = report({ tools: { gitleaks: "8.30.1", "osv-scanner": "2.8.1" }, packages: [pack("vite")], secrets: [leak("jwt", ".env")] });
+  for (const page of [overview({ Acme: [REPO] }, view({ [REPO]: found })), details(REPO, found, {}, idle)])
+    assert.match(page, /Found by <a[^>]*>gitleaks<\/a> 8\.30\.1/);
+  assert.match(overview({ Acme: [REPO] }, view({ [REPO]: found })), /Tools in use.*gitleaks<\/a> 8\.30\.1.*osv-scanner<\/a> 2\.8\.1.*No attack tool/s);
+  assert.match(details(REPO, found, {}, idle), /<span class="rule">jwt<\/span>.*osv-scanner<\/a> 2\.8\.1.*<span class="rule">GHSA-1<\/span>/s);
+  assert.match(details(REPO, report({ secrets: [leak("jwt", ".env")] }), {}, idle), /Found by <a[^>]*>gitleaks<\/a><\/span>/, "an older report without versions");
 });
 
 test("the overview never calls unchecked or failed repositories clear", () => {

@@ -1,4 +1,4 @@
-import { keyFiles, packageUpdates, standing } from "./model.mjs";
+import { keyFiles, packageUpdates, standing, TOOLS } from "./model.mjs";
 
 export const escape = value => String(value ?? "").replace(/[&<>"']/g, letter => `&#${letter.charCodeAt(0)};`);
 const count = (number, one, many = `${one}s`) => `${number} ${number === 1 ? one : many}`;
@@ -11,6 +11,8 @@ const shell = (title, tone, body, busy = false) => `<!doctype html><html lang="e
   `<link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script></head><body>${body}</body></html>`;
 const button = (action, label, fields, style = "", about = "") => `<form method="post" action="${action}">` +
   Object.entries(fields).map(([name, value]) => `<input type="hidden" name="${name}" value="${escape(value)}">`).join("") + `<button${style ? ` class="${style}"` : ""}${about ? ` aria-label="${escape(`${label}: ${about}`)}"` : ""}>${label}</button></form>`;
+
+const by = (tool, tools = {}) => `<span class="by">Found by <a rel="noreferrer" target="_blank" href="${TOOLS[tool].link}">${tool}</a>${tools?.[tool] ? ` ${escape(tools[tool])}` : ""}</span>`;
 
 // ---- Overview
 
@@ -45,15 +47,20 @@ const reason = item => {
   return parts.join('<i aria-hidden="true"></i>');
 };
 
-function start(items) {
+function start(items, tools) {
   const keys = items.filter(item => item.keys.length).sort((a, b) => b.keys.length - a.keys.length).slice(0, 5);
   const packages = items.filter(item => item.critical).sort((a, b) => b.critical - a.critical).slice(0, 5);
-  const list = (title, hint, rows) => rows.length ? `<section><h2>${title}</h2><p>${hint}</p><ol>${rows.join("")}</ol></section>` : "";
+  const list = (title, hint, tool, rows) => rows.length ? `<section><h2>${title}</h2>${by(tool, tools)}<p>${hint}</p><ol>${rows.join("")}</ol></section>` : "";
   const row = (item, what, detail) => `<li><a href="${link(item.repo)}"><strong>${escape(short(item.repo))}</strong><span>${what}</span><small>${escape(detail)}</small></a></li>`;
-  return `<div class="start">${list("Check these keys first", "Replace a real one where it was issued. Deleting it from the code is not enough.",
+  return `<div class="start">${list("Check these keys first", "Replace a real one where it was issued. Deleting it from the code is not enough.", "gitleaks",
     keys.map(item => row(item, count(item.keys.length, "file"), item.keys.slice(0, 2).join(", "))))}` +
-    `${list("Then update these packages", "They have a known critical flaw.", packages.map(item => row(item, `${item.critical} critical`, item.worst.join(", "))))}</div>`;
+    `${list("Then update these packages", "They have a known critical flaw.", "osv-scanner", packages.map(item => row(item, `${item.critical} critical`, item.worst.join(", "))))}</div>`;
 }
+
+const toolbox = tools => `<section class="toolbox" id="tools"><h2>Tools in use</h2><dl>${Object.entries(TOOLS).map(([name, tool]) =>
+  `<div><dt><a rel="noreferrer" target="_blank" href="${tool.link}">${name}</a> ${escape(tools[name] ?? "")}</dt><dd><b>${tool.finds}</b> ${tool.about}</dd></div>`).join("")}` +
+  `<div class="off"><dt>No attack tool</dt><dd><b>Running apps</b> Nothing here attacks a live app or checks cloud settings, so a clean result does not prove that an app is safe.</dd></div></dl>` +
+  "<p>Both tools are open source and run in a private container on Cloudflare. Neither uses AI.</p></section>";
 
 export function overview(groups, { status, summaries, marks }) {
   const platforms = Object.entries(groups).map(([name, repos]) => [name, repos.map(repo => ({ repo, ...standing(summaries[repo], marks[repo]) }))]);
@@ -66,13 +73,14 @@ export function overview(groups, { status, summaries, marks }) {
   const rows = platforms.map(([name, list]) => `<section class="platform"><h3>${escape(name)} <span>${list.length}</span></h3><ul>${list.map(item =>
     `<li data-name="${escape(`${item.repo} ${name}`.toLowerCase())}" data-state="${[item.keys.length && "keys", item.critical && "critical", item.error && "failed"].filter(Boolean).join(" ")}">` +
     `<a href="${link(item.repo)}"><strong>${escape(short(item.repo))}</strong><span>${reason(item)}</span><time>${status.running?.repo === item.repo ? "scanning" : status.waiting.includes(item.repo) ? "queued" : day(item.finished)}</time></a></li>`).join("")}</ul></section>`).join("");
+  const tools = items.filter(item => item.tools?.gitleaks).sort((a, b) => b.finished.localeCompare(a.finished))[0]?.tools ?? {};
   const total = state => items.filter(item => state === "failed" ? item.error : state === "keys" ? item.keys.length : item.critical).length;
   const chip = (value, label) => `<label><input type="radio" name="show" value="${value}"${value ? "" : " checked"}><span>${label}</span></label>`;
   return shell("Security scans", tone, `<header class="field"><div class="bar"><span>Security scans</span>${button("/scan", "Scan everything", { repo: "" }, "solid")}</div>` +
-    `<h1><b>${big}</b> ${rest}</h1>${progress}${skyline(platforms, Math.max(1, ...items.map(weight)))}</header><main>${start(items)}<noscript><style>.tools input,.tools fieldset{display:none}</style></noscript>` +
+    `<h1><b>${big}</b> ${rest}</h1>${progress}${skyline(platforms, Math.max(1, ...items.map(weight)))}</header><main>${start(items, tools)}<noscript><style>.tools input,.tools fieldset{display:none}</style></noscript>` +
     `<div class="tools"><h2>All repositories</h2><input type="search" id="find" placeholder="Find a repository" aria-label="Find a repository"><fieldset><legend>Show</legend>${chip("", "All")}${chip("keys", `Keys ${total("keys")}`)}` +
     `${chip("critical", `Critical ${total("critical")}`)}${total("failed") ? chip("failed", `Failed ${total("failed")}`) : ""}</fieldset></div><div id="list">${rows}<p id="none" hidden>No repository matches.</p></div>` +
-    `<footer>A clean result does not prove that an app is safe. This page reads code; it does not attack running apps or check cloud settings.</footer></main>`, busy);
+    `${toolbox(tools)}</main>`, busy);
 }
 
 // ---- One repository
@@ -84,7 +92,7 @@ const named = rule => NAMES[rule] ?? rule.replaceAll("-", " ").replace(/^./, let
 const source = (repo, commit, file, line) => `https://github.com/${repo}/blob/${encodeURIComponent(commit)}/${file.split("/").map(encodeURIComponent).join("/")}#L${Number(line)}`;
 
 function keyCard(repo, report, item) {
-  const spots = item.kinds.map(kind => `<li><b>${escape(named(kind.rule))}</b> ${kind.spots.slice(0, 8).map(spot =>
+  const spots = item.kinds.map(kind => `<li><b>${escape(named(kind.rule))}</b> <span class="rule">${escape(kind.rule)}</span> ${kind.spots.slice(0, 8).map(spot =>
     `<a rel="noreferrer" target="_blank" href="${escape(source(repo, spot.commit || report.commit, item.file, spot.line))}">${item.current ? `line ${escape(spot.line)}` : `${escape(spot.date)}`}</a>`).join(" ")}` +
     `${kind.spots.length > 8 ? ` and ${kind.spots.length - 8} more` : ""}</li>`).join("");
   const answer = { repo, keys: item.prints.join(" ") };
@@ -95,7 +103,7 @@ function keyCard(repo, report, item) {
 }
 
 function packageCard(item) {
-  const flaws = item.advisories.map(flaw => `<li><b class="${escape(flaw.level)}">${escape(flaw.level)}</b> <a rel="noreferrer" target="_blank" href="https://osv.dev/vulnerability/${encodeURIComponent(flaw.id)}">${escape(flaw.title || flaw.id)}</a></li>`).join("");
+  const flaws = item.advisories.map(flaw => `<li><b class="${escape(flaw.level)}">${escape(flaw.level)}</b> <a rel="noreferrer" target="_blank" href="https://osv.dev/vulnerability/${encodeURIComponent(flaw.id)}">${escape(flaw.title || flaw.id)}</a> <span class="rule">${escape(flaw.id)}</span></li>`).join("");
   const target = item.fix ? `<span class="to">Update to ${escape(item.fix)}${item.unfixed ? `, ${count(item.unfixed, "flaw")} without a fix` : ""}</span>` : `<span class="to none">${item.known ? "No safe version listed" : ""}</span>`;
   return `<li class="package"><details id="${escape(`${item.package} ${item.version}`)}"><summary><strong>${escape(item.package)}</strong><span class="from">${escape(item.version)}</span>${target}` +
     `<b class="${escape(item.level)}">${escape(item.level)}</b><small>${count(item.advisories.length, "flaw")}</small></summary><ul>${flaws}</ul><p>In ${item.files.map(file => `<code>${escape(file)}</code>`).join(", ")}</p></details></li>`;
@@ -121,10 +129,10 @@ export function details(repo, report, marks, status) {
     "Some may be missing, and version ranges are judged by the oldest allowed one. A lockfile fixes this.</p>" : "";
   const big = likely.length ? `has ${count(likely.length, "file")} to check.` : critical.length ? `needs ${count(critical.length, "critical update")}.` : "has nothing urgent.";
   return shell(repo, tone, `${top(tone, big, `<a rel="noreferrer" target="_blank" href="https://github.com/${escape(repo)}">${escape(repo)}</a> at ${escape(report.commit)}, scanned ${day(report.finished)}`)}<main>${failed}` +
-    `<section><h2>Keys</h2>${likely.length ? `<p>These look most like real keys. That is a guess from the file and the type, so open each one. Values are never stored here.</p>${cards(likely)}`
+    `<section><h2>Keys</h2>${by("gitleaks", report.tools)}${likely.length ? `<p>These look most like real keys. That is a guess from the file and the type, so open each one. Values are never stored here.</p>${cards(likely)}`
       : `<p class="ok">${done.length ? "You have dealt with every file that looked like a real key." : "Nothing looks like a real key."}</p>`}` +
     fold("unsure", "Probably fine", "Text that looks random but sits in ordinary code.", unsure) + fold("sample", "Tests and documentation", "Usually made-up values.", sample) +
     fold("old", "In old history or another branch", "Not in the current code. A real key here still works until you replace it.", old) + fold("done", "Dealt with", "Your answer counts for exactly these keys, wherever they were copied. Any other key shows up again.", done) +
-    `</section><section><h2>Packages</h2>${partly}${packages}</section></main>`, Boolean(queued));
+    `</section><section><h2>Packages</h2>${by("osv-scanner", report.tools)}${partly}${packages}</section></main>`, Boolean(queued));
 }
 export const message = (title, text) => shell(title, "calm", `<header class="field small"><div class="bar"><a href="/">All repositories</a></div><h1><b>${escape(title)}</b></h1><p>${escape(text)}</p></header>`);

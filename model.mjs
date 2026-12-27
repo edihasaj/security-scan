@@ -3,6 +3,11 @@ export const LEVELS = ["critical", "high", "medium", "low", "unknown"];
 const SAMPLE = /(^|\/)(tests?|__tests__|e2e|fixtures?|playwright|cypress|specs?|docs?|examples?|mocks?|testdata|samples?|evidence)\/|(^|\/)(test_|conftest)|[._-](test|spec|smoke)\.|\.mdx?$|\.(example|template|sample)$/i;
 const SETTINGS = /(^|\/)\.(env|npmrc|netrc)|\.(ya?ml|toml|ini|conf|properties|tfvars|pem|key)$|compose/i;
 const NOISY = new Set(["generic-api-key", "curl-auth-header", "curl-auth-user"]);
+// Everything that can find something. A finding belongs to the tool that reported it.
+export const TOOLS = {
+  gitleaks: { finds: "Keys", about: "Reads the current files and the whole Git history for keys and passwords.", link: "https://github.com/gitleaks/gitleaks" },
+  "osv-scanner": { finds: "Packages", about: "Compares lockfiles with the OSV.dev database of known flaws.", link: "https://github.com/google/osv-scanner" },
+};
 const MOST = 2000; // Files kept per summary, far below what one stored value may hold.
 
 // A guess from the file and the type of key. It only decides the order, never hides anything.
@@ -54,7 +59,7 @@ export function summarise(report) {
   const updates = packageUpdates(report), files = keyFiles(report);
   const pick = (...groups) => files.filter(item => groups.includes(item.group)).slice(0, MOST);
   return {
-    finished: report.finished, error: report.error ?? null, fresh: report.new ?? 0,
+    finished: report.finished, tools: report.tools ?? {}, error: report.error ?? null, fresh: report.new ?? 0,
     unchecked: !report.scanned_packages, partly: Boolean(report.unresolved?.length),
     critical: updates.filter(item => item.level === "critical").length, high: updates.filter(item => item.level === "high").length,
     worst: [...new Set(updates.filter(item => item.level === "critical").map(item => item.package))].slice(0, 3),

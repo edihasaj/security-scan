@@ -1,6 +1,7 @@
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "container"))
 import scan
@@ -52,6 +53,10 @@ class Parsing(unittest.TestCase):
         self.assertNotEqual(found[0]["print"], found[1]["print"])
         self.assertNotEqual(found[0]["print"], scan.parse_gitleaks([], [leak], root, "other salt")[0]["print"])
         self.assertNotIn("S3CRET", str(found))
+
+    def test_names_the_tools_that_ran(self):
+        with mock.patch.object(scan, "run", side_effect=[(0, "8.30.1\n"), (0, "osv-scanner version: 2.8.1\nosv-scalibr version: 0.5.5\n")]):
+            self.assertEqual(scan.tool_versions(), {"gitleaks": "8.30.1", "osv-scanner": "2.8.1"})
 
     def test_only_a_failed_clone_explains_itself(self):
         command = [sys.executable, "-c", "import sys; print('private'); sys.stderr.write('no access'); raise SystemExit(3)"]

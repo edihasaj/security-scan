@@ -4,6 +4,8 @@ export const LIMIT_MS = 40 * 60_000;
 const ATTEMPTS = 2;
 const LOST_POLLS = 6;
 const MAX_ERRORS = 5;
+export const PAUSE_MS = 90_000; // A container that is being replaced or moved needs a moment.
+const STARTS = 5;
 const SAFETY_MS = 5 * 60_000;
 
 export const slug = repo => repo.replace("/", "__");
@@ -61,10 +63,24 @@ export class Queue {
   async begin(job, waiting) {
     const running = { ...job, since: this.clock() };
     await this.storage.put({ running, ...(waiting ? { waiting } : {}) });
-    try { await this.scanner.start(job.repo); }
-    catch { await this.retry(running, "the scan container did not start"); }
+    await this.launch(running);
+  }
+  async launch(running) {
+    try { await this.scanner.start(running.repo); }
+    catch {
+      const starts = (running.starts ?? 0) + 1;
+      if (starts >= STARTS) return this.fail(running, "the scan container did not start");
+      await this.storage.put("running", { ...running, starts, startAt: this.clock() + PAUSE_MS });
+    }
   }
   async check(running) {
+    if (running.startAt) {
+      if (this.clock() < running.startAt) return;
+      const { startAt, ...job } = running;
+      const again = { ...job, since: this.clock() };
+      await this.storage.put("running", again);
+      return this.launch(again);
+    }
     let job;
     try { job = await this.scanner.result(); }
     catch { job = null; }
@@ -83,8 +99,7 @@ export class Queue {
     await this.scanner.stop();
     const next = { repo: running.repo, attempt: running.attempt + 1, since: this.clock() };
     await this.storage.put("running", next);
-    try { await this.scanner.start(next.repo); }
-    catch { await this.fail(next, "the scan container did not start"); }
+    await this.launch(next);
   }
   async finish(running, report) {
     const previous = await this.reports.get(running.repo);

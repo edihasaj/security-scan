@@ -1,0 +1,29 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm test
+      - name: The Worker bundles with the example settings
+        run: |
+          cp targets.example.json targets.json
+          cp wrangler.example.jsonc wrangler.jsonc
+          npx wrangler deploy --dry-run --outdir /tmp/bundle
+      - name: The container has working scanners
+        run: |
+          docker build -t scanner container
+          docker run --rm scanner sh -c 'gitleaks version && osv-scanner --version && git --version'

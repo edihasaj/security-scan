@@ -1,0 +1,6 @@
+{
+  "groups": {
+    "Shop": ["acme/shop-web", "acme/shop-api"],
+    "Internal tools": ["acme/admin"]
+  }
+}

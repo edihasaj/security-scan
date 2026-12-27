@@ -1,0 +1,11 @@
+node_modules/
+.wrangler/
+__pycache__/
+.ruff_cache/
+.DS_Store
+
+# Your own settings
+targets.json
+wrangler.jsonc
+.dev.vars
+.env

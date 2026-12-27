@@ -1,0 +1,85 @@
+// One repository at a time. State lives in durable storage, so a restart picks up where it stopped.
+export const POLL_MS = 10_000;
+export const LIMIT_MS = 40 * 60_000;
+const ATTEMPTS = 2;
+const LOST_POLLS = 6;
+const SAFETY_MS = 5 * 60_000;
+
+export const slug = repo => repo.replace("/", "__");
+const fingerprints = report => new Set([
+  ...report.packages.map(item => JSON.stringify(["package", item.package, item.id, item.file])),
+  ...report.secrets.map(item => JSON.stringify(["secret", item.rule, item.file])),
+]);
+
+export class Queue {
+  constructor(storage, reports, scanner, clock = Date.now) {
+    Object.assign(this, { storage, reports, scanner, clock });
+  }
+  async status() {
+    return { waiting: await this.storage.get("waiting") ?? [], running: await this.storage.get("running") ?? null };
+  }
+  async add(repos) {
+    const { waiting, running } = await this.status();
+    const known = new Set([...waiting, running?.repo]);
+    const added = repos.filter(repo => !known.has(repo));
+    if (added.length) await this.storage.put("waiting", [...waiting, ...added]);
+    // Also revives a queue whose alarm was lost after repeated platform errors.
+    if (await this.storage.getAlarm() === null) await this.storage.setAlarm(this.clock());
+  }
+  async tick() {
+    // Replaced below. If this tick dies halfway, the queue still wakes up and carries on.
+    await this.storage.setAlarm(this.clock() + SAFETY_MS);
+    const { waiting, running } = await this.status();
+    if (running) await this.check(running);
+    else if (waiting.length) await this.begin({ repo: waiting[0], attempt: 1 }, waiting.slice(1));
+    const after = await this.status();
+    if (after.running) await this.storage.setAlarm(this.clock() + POLL_MS);
+    else if (after.waiting.length) await this.storage.setAlarm(this.clock());
+    else {
+      await this.scanner.stop();
+      await this.storage.deleteAlarm();
+    }
+  }
+  async begin(job, waiting) {
+    const running = { ...job, since: this.clock() };
+    await this.storage.put({ running, ...(waiting ? { waiting } : {}) });
+    try { await this.scanner.start(job.repo); }
+    catch { await this.retry(running, "the scan container did not start"); }
+  }
+  async check(running) {
+    let job;
+    try { job = await this.scanner.result(); }
+    catch { job = null; }
+    const mine = job?.repo === running.repo;
+    if (mine && job.state === "done") return this.finish(running, job.report);
+    if (mine && job.state === "failed") return this.retry(running, job.error);
+    if (this.clock() - running.since > LIMIT_MS) return this.retry(running, "the scan took too long");
+    if (mine && job.state === "running") return running.lost ? this.storage.put("running", { ...running, lost: 0 }) : undefined;
+    // One slow answer from a busy container is not a reason to throw its work away.
+    const lost = (running.lost ?? 0) + 1;
+    if (!job && lost < LOST_POLLS) return this.storage.put("running", { ...running, lost });
+    return this.retry(running, "the scan container stopped");
+  }
+  async retry(running, reason) {
+    if (running.attempt >= ATTEMPTS) return this.fail(running, reason);
+    await this.scanner.stop();
+    const next = { repo: running.repo, attempt: running.attempt + 1, since: this.clock() };
+    await this.storage.put("running", next);
+    try { await this.scanner.start(next.repo); }
+    catch { await this.fail(next, "the scan container did not start"); }
+  }
+  async finish(running, report) {
+    const previous = await this.reports.get(running.repo);
+    const old = previous?.packages ? fingerprints(previous) : null;
+    const fresh = old ? [...fingerprints(report)].filter(item => !old.has(item)).length : null;
+    await this.reports.save(running.repo, { ...report, new: fresh }, true);
+    await this.storage.delete("running");
+  }
+  async fail(running, reason) {
+    // Keep the last good findings visible, clearly marked as not refreshed.
+    const previous = await this.reports.get(running.repo) ?? { repo: running.repo };
+    await this.reports.save(running.repo, { ...previous, error: String(reason).slice(0, 200) }, false);
+    await this.storage.delete("running");
+    await this.scanner.stop();
+  }
+}

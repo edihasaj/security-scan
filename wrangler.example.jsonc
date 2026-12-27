@@ -1,0 +1,63 @@
+{
+  "name": "security-scan",
+  "account_id": "YOUR_ACCOUNT_ID",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": {
+    "CF_ACCESS_TEAM_DOMAIN": "YOUR_TEAM.cloudflareaccess.com",
+    "CF_ACCESS_AUD": "YOUR_ACCESS_APP_AUDIENCE",
+    "CF_ACCESS_ORIGIN": "https://security-scan.YOUR_SUBDOMAIN.workers.dev"
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "SCANNER",
+        "class_name": "Scanner"
+      },
+      {
+        "name": "QUEUE",
+        "class_name": "ScanQueue"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "Scanner",
+        "ScanQueue"
+      ]
+    }
+  ],
+  "containers": [
+    {
+      "class_name": "Scanner",
+      "image": "container/Dockerfile",
+      "instance_type": "standard-4",
+      "max_instances": 1,
+      "constraints": {
+        "regions": [
+          "WEUR"
+        ],
+        "jurisdiction": "eu"
+      }
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "REPORTS",
+      "bucket_name": "security-scan-reports",
+      "jurisdiction": "eu"
+    }
+  ],
+  "triggers": {
+    "crons": [
+      "30 3 1 * *"
+    ]
+  },
+  "observability": {
+    "enabled": true
+  }
+}

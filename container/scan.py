@@ -21,6 +21,7 @@ from typing import Any
 INSTALLED = Path(__file__).resolve().parent
 LEVELS = ("critical", "high", "medium", "low", "unknown")
 OSV_NO_PACKAGES = 128
+LOOKUP_SECONDS = 300
 MAVEN = "https://maven-central.storage-download.googleapis.com/maven2"  # Maven Central itself refuses requests from Cloudflare
 
 
@@ -157,14 +158,30 @@ def parse_gitleaks(history: list[dict[str, Any]] | None, current: list[dict[str,
     return present + past
 
 
+def looked_up_online(output: str, root: Path) -> list[str]:
+    """The scanned files that name direct packages only, so their indirect ones need a lookup."""
+    names = [name.removeprefix(f"{root}/") for name in re.findall(r"^Scanned (.+?) file and found", output, re.MULTILINE)]
+    return sorted(name for name in names if re.search(r"(^|/)(pom\.xml|[^/]*requirements[^/]*\.txt)$", name))
+
+
+def check_packages(clone: Path, report: Path) -> tuple[int, list[str]]:
+    command = ["osv-scanner", "scan", "source", "--recursive", "--no-ignore", "--no-call-analysis=all", "--config", str(INSTALLED / "osv-scanner.toml"),
+               "--format", "json", "--output-file", str(report), str(clone)]
+    done = (0, 1, OSV_NO_PACKAGES)
+    try:
+        # The default lookup service speaks gRPC, which cannot pass through the Worker. "native" asks a Maven registry and PyPI over HTTPS.
+        code, output = run("osv-scanner", [*command, "--data-source", "native", "--maven-registry", MAVEN], done, LOOKUP_SECONDS)
+        return code, unresolved_files(output, clone)
+    except subprocess.TimeoutExpired:  # Loose version ranges can make it try every old release of a package.
+        code, output = run("osv-scanner", [*command, "--no-resolve"], done)
+        return code, looked_up_online(output, clone)
+
+
 def scan_clone(repo: str, clone: Path, work: Path, salt: str = "") -> dict[str, Any]:
     (clone / ".gitleaksignore").unlink(missing_ok=True)  # gitleaks always reads this one from the target
     commit = subprocess.check_output(git("-C", str(clone), "rev-parse", "--short", "HEAD"), text=True).strip()
     osv, past, present = work / "osv.json", work / "history.json", work / "current.json"
-    # The default lookup service speaks gRPC, which cannot pass through the Worker. "native" asks a Maven registry and PyPI over HTTPS.
-    code, output = run("osv-scanner", ["osv-scanner", "scan", "source", "--recursive", "--no-ignore", "--no-call-analysis=all", "--data-source", "native", "--maven-registry", MAVEN,
-                               "--config", str(INSTALLED / "osv-scanner.toml"), "--format", "json", "--output-file", str(osv),
-                               str(clone)], ok=(0, 1, OSV_NO_PACKAGES))
+    code, unresolved = check_packages(clone, osv)
     leaks = ["--config", str(INSTALLED / "gitleaks.toml"), "--no-banner", "--report-format", "json", "--exit-code", "0"]
     run("gitleaks history", ["gitleaks", "git", *leaks, "--report-path", str(past), str(clone)])
     run("gitleaks files", ["gitleaks", "dir", *leaks, "--report-path", str(present), str(clone)])
@@ -173,7 +190,7 @@ def scan_clone(repo: str, clone: Path, work: Path, salt: str = "") -> dict[str, 
     if read_json(past) is None or read_json(present) is None:
         raise RuntimeError("gitleaks wrote no report")
     return {"repo": repo, "commit": commit, "finished": now(), "tools": tool_versions(), "scanned_packages": code != OSV_NO_PACKAGES,
-            "unresolved": unresolved_files(output, clone),
+            "unresolved": unresolved,
             "packages": parse_osv(read_json(osv), clone),
             "secrets": parse_gitleaks(read_json(past), read_json(present), clone, salt)}
 

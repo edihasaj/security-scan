@@ -1,3 +1,4 @@
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -53,6 +54,15 @@ class Parsing(unittest.TestCase):
         self.assertNotEqual(found[0]["print"], found[1]["print"])
         self.assertNotEqual(found[0]["print"], scan.parse_gitleaks([], [leak], root, "other salt")[0]["print"])
         self.assertNotIn("S3CRET", str(found))
+
+    def test_a_lookup_that_never_ends_is_skipped_and_reported(self):
+        output = ("Scanned /c/api/requirements-dev.txt file and found 9 packages\nScanned /c/web/package-lock.json file and found 3 packages\n"
+                  "Scanned /c/mail/pom.xml file and found 2 packages\n")
+        with mock.patch.object(scan, "run", side_effect=[subprocess.TimeoutExpired("osv-scanner", 300), (1, output)]) as ran:
+            self.assertEqual(scan.check_packages(Path("/c"), Path("/r")), (1, ["api/requirements-dev.txt", "mail/pom.xml"]))
+        self.assertIn("--no-resolve", ran.call_args.args[1])
+        with mock.patch.object(scan, "run", return_value=(0, output)):
+            self.assertEqual(scan.check_packages(Path("/c"), Path("/r")), (0, []))
 
     def test_names_the_tools_that_ran(self):
         with mock.patch.object(scan, "run", side_effect=[(0, "8.30.1\n"), (0, "osv-scanner version: 2.8.1\nosv-scalibr version: 0.5.5\n")]):

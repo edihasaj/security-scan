@@ -2,12 +2,17 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { signedIn } from "../access.mjs";
 import { handle } from "../app.mjs";
+import { Desk } from "../desk.mjs";
 import { githubFetch, repositoryRead } from "../github.mjs";
+import { keyFiles, packageUpdates, standing, summarise } from "../model.mjs";
 import { details, overview } from "../page.mjs";
 import { LIMIT_MS, Queue } from "../queue.mjs";
 
 const REPO = "acme/app", ORIGIN = "https://scan.example.workers.dev";
 const report = extra => ({ repo: REPO, commit: "abc", finished: "2026-01-01T00:01:00+00:00", scanned_packages: true, packages: [], secrets: [], ...extra });
+const idle = { waiting: [], running: null };
+const view = saved => ({ status: idle, summaries: Object.fromEntries(Object.entries(saved).map(([repo, value]) => [repo, summarise(value)])), marks: {} });
+const leak = (rule, file, extra) => ({ rule, file, line: 1, commit: "", date: "", current: true, print: `${rule}${file}`.replace(/\W/g, ""), ...extra });
 const pack = name => ({ level: "high", score: "7.5", package: name, version: "1", id: "GHSA-1", file: "lock" });
 
 function world(saved = {}) {
@@ -146,14 +151,14 @@ test("an error that never goes away does not block the next repository", async (
 });
 
 test("a repository without a lockfile does not look clean", () => {
-  assert.match(overview({ Acme: [REPO] }, new Map([[REPO, report({ scanned_packages: false })]]), { waiting: [], running: null }), /Not checked: no lockfile/);
+  assert.match(overview({ Acme: [REPO] }, view({ [REPO]: report({ scanned_packages: false }) })), /No lockfile to check/);
 });
 
 test("packages that were only partly checked are marked", () => {
   const partial = report({ unresolved: ["api/<b>.xml"] });
-  assert.match(overview({ Acme: [REPO] }, new Map([[REPO, partial]]), { waiting: [], running: null }), /only partly checked/);
-  assert.match(details(REPO, partial), /could not be looked up for .*api\/&#60;b&#62;\.xml/);
-  assert.doesNotMatch(details(REPO, report()), /could not be looked up/);
+  assert.match(overview({ Acme: [REPO] }, view({ [REPO]: partial })), /Partly checked/);
+  assert.match(details(REPO, partial, {}, idle), /could not be looked up for .*api\/&#60;b&#62;\.xml/);
+  assert.doesNotMatch(details(REPO, report(), {}, idle), /could not be looked up/);
 });
 
 test("a container that never starts does not block the next repository", async () => {
@@ -188,26 +193,90 @@ test("GitHub access is limited to reading listed repositories", async () => {
   assert.match(`${moved.status} ${await moved.text()}`, /^404 Repository moved/);
 });
 
-test("the page needs sign-in, and a scan needs this site and a listed repository", async () => {
-  const added = [];
-  const queue = { status: async () => ({ waiting: [], running: null }), add: async repos => { added.push(repos); } };
-  const secret = { rule: "<script>x</script>", file: "<img src=x>", line: 1, commit: "a", date: "", current: true };
-  const reports = { get: async () => report({ secrets: [secret] }) };
-  const call = (path, options, allowed = async () => true) =>
-    handle(new Request(ORIGIN + path, options), { CF_ACCESS_ORIGIN: ORIGIN }, { Acme: [REPO] }, queue, reports, allowed);
-  const post = (repo, origin) => call("/scan", { method: "POST", body: new URLSearchParams({ repo }), headers: origin ? { Origin: origin } : {} });
-  assert.equal((await call("/", {}, undefined)).status, 200);
-  assert.equal((await handle(new Request(`${ORIGIN}/`), { CF_ACCESS_ORIGIN: ORIGIN }, { Acme: [REPO] }, queue, reports)).status, 403);
-  assert.equal((await post(REPO)).status, 400);
-  assert.equal((await post(REPO, "https://evil.example")).status, 400);
-  assert.equal((await post("acme/other", ORIGIN)).status, 400);
-  assert.deepEqual(added, []);
-  assert.equal((await post(REPO, ORIGIN)).status, 303);
-  assert.equal((await post("", ORIGIN)).status, 303);
-  assert.deepEqual(added, [[REPO], [REPO]]);
-  const body = await (await call(`/r/${encodeURIComponent(REPO)}`)).text();
-  assert.ok(!body.includes("<script>") && !body.includes("<img"));
+test("the page needs sign-in, and changes need this site and a listed repository", async () => {
+  const calls = [];
+  const secret = leak("<script>x</script>", "<img src=x>.env"), found = report({ secrets: [secret], packages: [{ ...pack("<u>"), title: "<script>", fix: "<i>" }] });
+  const queue = { overview: async () => view({ [REPO]: found }), repository: async () => ({ report: found, marks: {}, status: idle }),
+    add: async repos => { calls.push(repos); }, mark: async (...args) => { calls.push(args); return args[1][0] !== "gone"; } };
+  const env = { CF_ACCESS_ORIGIN: ORIGIN, ASSETS: { fetch: async () => new Response("asset") } };
+  const call = (path, options, allowed = async () => true) => handle(new Request(ORIGIN + path, options), env, { Acme: [REPO] }, queue, allowed);
+  const post = (path, fields, origin = ORIGIN) => call(path, { method: "POST", body: new URLSearchParams(fields), headers: origin ? { Origin: origin } : {} });
+  assert.equal((await call("/")).status, 200);
+  for (const path of ["/", "/app.js", "/r/acme%2Fapp"]) assert.equal((await handle(new Request(ORIGIN + path), env, { Acme: [REPO] }, queue)).status, 403, path);
+  assert.equal(await (await call("/app.js")).text(), "asset");
+  assert.equal((await call("/archivo-license.txt")).status, 404);
+  const answer = { repo: REPO, keys: "k1 k2", state: "harmless" };
+  for (const path of ["/scan", "/mark"]) {
+    assert.equal((await post(path, answer, null)).status, 400);
+    assert.equal((await post(path, answer, "https://evil.example")).status, 400);
+    assert.equal((await post(path, { ...answer, repo: "acme/other" })).status, 400);
+  }
+  assert.equal((await post("/mark", { ...answer, repo: "" })).status, 400);
+  assert.equal((await post("/mark", { ...answer, state: "gone" })).status, 400);
+  assert.deepEqual(calls, []);
+  assert.equal((await post("/scan", { repo: REPO })).headers.get("Location"), "/");
+  assert.equal((await post("/scan", { repo: "" })).status, 303);
+  assert.equal((await post("/mark", answer)).headers.get("Location"), "/r/acme%2Fapp");
+  assert.equal((await post("/mark", { ...answer, keys: "gone" })).status, 409);
+  assert.deepEqual(calls.slice(0, 3), [[REPO], [REPO], [REPO, ["k1", "k2"], "harmless"]]);
+  for (const path of ["/", `/r/${encodeURIComponent(REPO)}`]) {
+    const body = await (await call(path)).text();
+    assert.ok(!body.includes("<script>") && !body.includes("<img") && !body.includes("<u>") && !body.includes("<i>"), path);
+  }
   assert.equal((await call("/r/acme%2Fother")).status, 404);
+});
+
+test("likely keys come first, and samples do not count", () => {
+  const found = report({ secrets: [leak("generic-api-key", "src/app.ts"), leak("openai-api-key", "config/dev.yml"), leak("generic-api-key", ".env.production"),
+    leak("openai-api-key", "tests/fake.ts"), leak("generic-api-key", ".env.example"), leak("openai-api-key", "old.ts", { current: false })] });
+  assert.deepEqual(Object.fromEntries(keyFiles(found).map(item => [item.file, item.group])),
+    { "src/app.ts": "unsure", "config/dev.yml": "likely", ".env.production": "likely", "tests/fake.ts": "sample", ".env.example": "sample", "old.ts": "old" });
+  assert.deepEqual(standing(summarise(found)).keys.sort(), [".env.production", "config/dev.yml"]);
+});
+
+test("an answer settles one exact key everywhere, and never a different one", async () => {
+  const key = (print, file, line = 1, current = true) => leak("openai-api-key", file, { print, line, current });
+  const saved = { [REPO]: report({ secrets: [key("one", ".env"), key("one", "config.yml"), key("one", ".env", 1, false)] }) };
+  const data = new Map();
+  const storage = { get: async name => data.get(name), put: async (name, value) => { data.set(name, value); }, delete: async name => data.delete(name),
+    list: async ({ prefix }) => new Map([...data].filter(([name]) => name.startsWith(prefix))) };
+  const desk = new Desk(storage, { get: async repo => saved[repo] ?? null, save: async (repo, value) => { saved[repo] = value; } });
+  const state = async () => { const { summaries, marks } = await desk.overview([REPO]); return standing(summaries[REPO], marks); };
+  assert.equal((await state()).keys.length, 2);
+  assert.equal(await desk.mark(REPO, ["one"], "replaced"), true);
+  assert.deepEqual([(await state()).state, (await state()).less], ["clear", 0]);
+  await desk.save(REPO, report({ secrets: [key("two", ".env", 1)] }));
+  assert.deepEqual((await state()).keys, [".env"], "a new key in the same place");
+  assert.equal(await desk.mark(REPO, ["one"], "harmless"), false, "an answer from an old page");
+  assert.equal(await desk.mark(REPO, [], "harmless"), false);
+  await desk.save(REPO, report({ secrets: [key("one", ".env"), key("two", ".env", 2)] }));
+  const { report: latest, marks } = await desk.repository(REPO);
+  assert.deepEqual(keyFiles(latest, marks).map(item => [item.state, item.prints]).sort(), [[null, ["two"]], ["replaced", ["one"]]]);
+  await desk.mark(REPO, ["one"], "open");
+  assert.deepEqual((await desk.repository(REPO)).marks, {});
+  assert.equal(await desk.salt(), await desk.salt());
+});
+
+test("a report saved while the overview reads an old one is not overwritten", async () => {
+  const data = new Map(), storage = { get: async name => data.get(name), put: async (name, value) => { data.set(name, value); }, list: async ({ prefix }) => new Map([...data].filter(([name]) => name.startsWith(prefix))) };
+  const desk = new Desk(storage, { save: async () => {}, get: async () => { await desk.save(REPO, report({ commit: "new", finished: "2027-01-01T00:00:00+00:00" })); return report(); } });
+  assert.equal((await desk.overview([REPO])).summaries[REPO].finished.slice(0, 4), "2027");
+  assert.equal((await desk.overview([REPO])).summaries[REPO].finished.slice(0, 4), "2027");
+});
+
+test("the overview never calls unchecked or failed repositories clear", () => {
+  const page = saved => overview({ Acme: [REPO, "acme/two"] }, { status: idle, marks: {}, summaries: Object.fromEntries(Object.entries(saved).map(([repo, value]) => [repo, summarise(value)])) });
+  assert.match(page({ [REPO]: report() }), /1 repository has not been checked yet/);
+  const failed = page({ [REPO]: report(), "acme/two": { repo: "acme/two", error: "no access" } });
+  assert.match(failed, /Last scan failed/);
+  assert.match(failed, /Failed 1/);
+  assert.match(page({ [REPO]: report({ secrets: [leak("generic-api-key", "src/a.ts"), leak("jwt", "x", { current: false })], new: 2 }) }), /2 less likely.*2 new/);
+});
+
+test("advisories for one package become one update", () => {
+  const flaw = (id, level, fix) => ({ ...pack("vite"), version: "5.4.1", id, level, fix });
+  const [update] = packageUpdates(report({ packages: [flaw("A", "high", "5.4.10"), flaw("B", "critical", "5.4.10"), flaw("C", "low", "")] }));
+  assert.deepEqual([update.level, update.fix, update.unfixed, update.advisories.length], ["critical", "5.4.10", 1, 3]);
 });
 
 test("the GitHub handler is assigned, because a static field never reaches the library", async () => {
@@ -221,8 +290,8 @@ test("every repository is listed once, under one platform", async () => {
   const repos = Object.values(groups).flat();
   assert.equal(new Set(repos.map(repo => repo.toLowerCase())).size, repos.length);
   for (const repo of repos) assert.match(repo, /^[\w-]+\/[\w.-]+$/);
-  const page = overview(groups, new Map(), { waiting: [], running: null });
-  for (const name of Object.keys(groups)) assert.ok(page.includes(`>${name}</th>`));
+  const page = overview(groups, view({}));
+  for (const name of Object.keys(groups)) assert.ok(page.includes(`<h3>${name} `));
 });
 
 test("only a valid Cloudflare Access token for this app signs in", async context => {

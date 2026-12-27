@@ -7,9 +7,9 @@ const MAX_ERRORS = 5;
 const SAFETY_MS = 5 * 60_000;
 
 export const slug = repo => repo.replace("/", "__");
-const fingerprints = report => new Set([
+const fingerprints = (report, exact) => new Set([
   ...report.packages.map(item => JSON.stringify(["package", item.package, item.id, item.file])),
-  ...report.secrets.map(item => JSON.stringify(["secret", item.rule, item.file])),
+  ...report.secrets.map(item => JSON.stringify(["secret", item.rule, item.file, exact ? item.print : ""])),
 ]);
 
 export class Queue {
@@ -88,8 +88,9 @@ export class Queue {
   }
   async finish(running, report) {
     const previous = await this.reports.get(running.repo);
-    const old = previous?.packages ? fingerprints(previous) : null;
-    const fresh = old ? [...fingerprints(report)].filter(item => !old.has(item)).length : null;
+    const exact = Boolean(previous?.secrets?.every(item => item.print)); // Reports from before fingerprints existed have none.
+    const old = previous?.packages ? fingerprints(previous, exact) : null;
+    const fresh = old ? [...fingerprints(report, exact)].filter(item => !old.has(item)).length : null;
     await this.reports.save(running.repo, { ...report, new: fresh }, true);
     await this.storage.delete("running");
   }

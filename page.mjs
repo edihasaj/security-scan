@@ -1,66 +1,130 @@
-const STYLE = `
-:root{--ink:#1d2a24;--paper:#f3efe4;--card:#fbf9f2;--line:#d5cdb9;--red:#a92b1f;--amber:#8f560a;--green:#2c6b4a}
-@media(prefers-color-scheme:dark){:root{--ink:#e9e4d5;--paper:#141b18;--card:#1c2521;--line:#35423b;--red:#ff8a7a;--amber:#f0b45c;--green:#7fd0a4}}
-*{box-sizing:border-box}body{margin:0;color:var(--ink);background:repeating-linear-gradient(0deg,transparent 0 27px,color-mix(in srgb,var(--line) 35%,transparent) 27px 28px),var(--paper);
-font:16px/1.5 Charter,"Iowan Old Style","Noto Serif",Georgia,serif}main{max-width:1060px;margin:auto;padding:28px 16px 60px}
-h1{font-size:2rem;letter-spacing:-.02em;margin:0;overflow-wrap:anywhere}p{margin:.4rem 0 1.2rem}a{color:inherit}
-.wrap{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-top:4px solid var(--ink)}
-table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
-th{font-size:.8rem;font-weight:600}th.group{font-size:1.1rem;padding-top:22px}td.n,.code{font-family:"SF Mono","Roboto Mono",Menlo,monospace;font-size:.85rem}.code{overflow-wrap:anywhere}td.date{white-space:nowrap}
-.critical,.bad{color:var(--red);font-weight:700}.high{color:var(--red)}.medium,.warn{color:var(--amber)}.good{color:var(--green)}
-button{font:inherit;font-size:.9rem;padding:6px 14px;border:1px solid var(--ink);background:var(--ink);color:var(--paper);cursor:pointer}
-button.quiet{background:transparent;color:var(--ink)}button:disabled{opacity:.4;cursor:default}button:focus-visible,a:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
-form{display:inline}h2{margin:2rem 0 .6rem}`;
+import { keyFiles, packageUpdates, standing } from "./model.mjs";
 
 export const escape = value => String(value ?? "").replace(/[&<>"']/g, letter => `&#${letter.charCodeAt(0)};`);
-const shell = (title, body, refresh = false) => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">` +
-  `${refresh ? '<meta http-equiv="refresh" content="15">' : ""}<title>${escape(title)}</title><style>${STYLE}</style><main>${body}</main></html>`;
-const button = (label, repo, disabled, quiet) => `<form method="post" action="/scan"><input type="hidden" name="repo" value="${escape(repo)}">` +
-  `<button${quiet ? ' class="quiet"' : ""}${disabled ? " disabled" : ""}>${label}</button></form>`;
-const number = (value, style) => `<td class="n ${value ? style : "good"}">${value}</td>`;
+const count = (number, one, many = `${one}s`) => `${number} ${number === 1 ? one : many}`;
+const day = iso => iso ? new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }) : "";
+const link = repo => `/r/${encodeURIComponent(repo)}`;
+const short = repo => repo.split("/")[1];
 
-function row(repo, report, busy) {
-  let cells = '<td colspan="7">Not scanned yet</td>';
-  if (report?.packages) {
-    const count = level => report.packages.filter(item => item.level === level).length;
-    const current = report.secrets.filter(item => item.current).length;
-    cells = (report.scanned_packages ? number(count("critical"), "critical") + number(count("high"), "high") +
-      number(report.packages.length - count("critical") - count("high"), "warn") : '<td colspan="3" class="warn">Not checked: no lockfile</td>') + number(current, "critical") +
-      number(report.secrets.length - current, "warn") + `<td class="n">${report.new === null ? "first scan" : escape(report.new)}</td>` +
-      `<td class="date">${escape(report.finished.slice(0, 10))}</td>`;
-  }
-  const partly = report?.unresolved?.length ? '<br><span class="warn">Packages only partly checked</span>' : "";
-  const note = report?.error ? `<br><span class="bad">Last scan failed: ${escape(report.error)}</span>` : "";
-  return `<tr><td><a href="/r/${encodeURIComponent(repo)}">${escape(repo)}</a>${note}${partly}</td>${cells}<td>${button("Scan", repo, busy, true)}</td></tr>`;
+const shell = (title, tone, body, busy = false) => `<!doctype html><html lang="en" data-tone="${tone}"${busy ? " data-busy" : ""}><head><meta charset="utf-8">` +
+  `<meta name="viewport" content="width=device-width"><title>${escape(title)}</title><link rel="icon" href="/icon.svg"><link rel="preload" href="/archivo.woff2" as="font" type="font/woff2" crossorigin>` +
+  `<link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script></head><body>${body}</body></html>`;
+const button = (action, label, fields, style = "", about = "") => `<form method="post" action="${action}">` +
+  Object.entries(fields).map(([name, value]) => `<input type="hidden" name="${name}" value="${escape(value)}">`).join("") + `<button${style ? ` class="${style}"` : ""}${about ? ` aria-label="${escape(`${label}: ${about}`)}"` : ""}>${label}</button></form>`;
+
+// ---- Overview
+
+const TONES = { keys: "red", critical: "amber", high: "calm", clear: "calm", failed: "calm", waiting: "calm" };
+
+function headline(items) {
+  const files = items.reduce((sum, item) => sum + item.keys.length, 0);
+  const critical = items.filter(item => item.critical).length;
+  if (files) return ["red", count(files, "file"), `may hold a real key, across ${count(items.filter(item => item.keys.length).length, "repository", "repositories")}.`];
+  if (critical) return ["amber", count(critical, "repository", "repositories"), `${critical === 1 ? "has" : "have"} a critical package update waiting.`];
+  const missed = items.filter(item => !item.finished).length;
+  if (missed === items.length) return ["calm", "No results yet.", "Press Scan everything to start."];
+  return ["calm", "Nothing urgent.", missed ? `${count(missed, "repository has", "repositories have")} not been checked yet.` : "No likely keys and no critical packages."];
 }
 
-export function overview(groups, reports, { waiting, running }) {
-  const active = Boolean(running || waiting.length);
-  const status = active ? `Scanning ${escape(running?.repo ?? waiting[0])}, ${waiting.length} waiting. This page refreshes itself.`
-    : "Runs by itself on the 1st of each month.";
-  const rows = Object.entries(groups).map(([name, repos]) => `<tr><th class="group" colspan="9">${escape(name)}</th></tr>` +
-    repos.map(repo => row(repo, reports.get(repo), waiting.includes(repo) || running?.repo === repo)).join("")).join("");
-  return shell("Security scans", `<h1>Security scans</h1><p>${status}</p><p>${button("Scan everything", "", waiting.length > 0)}</p>` +
-    '<div class="wrap"><table><tr><th>Repository</th><th>Critical packages</th><th>High packages</th><th>Other packages</th><th>Possible secrets now</th>' +
-    `<th>History or other branches</th><th>New</th><th>Scanned</th><th></th></tr>${rows}</table></div>` +
-    "<p>Possible secrets need a human look: some are test values. Finding none does not prove an app is safe. Attack tests are not part of this page.</p>", active);
+const weight = item => item.keys.length * 4 + (item.critical ?? 0) * 2 + (item.high ?? 0) * 0.25;
+const skyline = (groups, most) => `<div class="skyline" aria-hidden="true">${groups.map(([, items]) => `<div style="--n:${items.length}">${items.map(item =>
+  `<a tabindex="-1" class="${item.state}" href="${link(item.repo)}" title="${escape(item.repo)}" style="--h:${Math.round(4 + 96 * (weight(item) / most) ** 0.7)}%"></a>`).join("")}</div>`).join("")}</div>`;
+
+const reason = item => {
+  const parts = [];
+  if (item.keys?.length) parts.push(`<b class="red">${count(item.keys.length, "file")} to check</b>`);
+  if (item.critical) parts.push(`<b class="amber">${item.critical} critical</b>`);
+  if (item.high) parts.push(`${item.high} high`);
+  if (item.less) parts.push(`${item.less} less likely`);
+  if (item.state === "clear" && !item.unchecked && !item.less) parts.push('<span class="ok">Clear</span>');
+  if (item.unchecked) parts.push("No lockfile to check");
+  if (item.partly) parts.push("Partly checked");
+  if (item.state === "waiting") parts.push("Not scanned yet");
+  if (item.fresh) parts.push(`<b>${item.fresh} new</b>`);
+  if (item.error) parts.push('<b class="red">Last scan failed</b>');
+  return parts.join('<i aria-hidden="true"></i>');
+};
+
+function start(items) {
+  const keys = items.filter(item => item.keys.length).sort((a, b) => b.keys.length - a.keys.length).slice(0, 5);
+  const packages = items.filter(item => item.critical).sort((a, b) => b.critical - a.critical).slice(0, 5);
+  const list = (title, hint, rows) => rows.length ? `<section><h2>${title}</h2><p>${hint}</p><ol>${rows.join("")}</ol></section>` : "";
+  const row = (item, what, detail) => `<li><a href="${link(item.repo)}"><strong>${escape(short(item.repo))}</strong><span>${what}</span><small>${escape(detail)}</small></a></li>`;
+  return `<div class="start">${list("Check these keys first", "Replace a real one where it was issued. Deleting it from the code is not enough.",
+    keys.map(item => row(item, count(item.keys.length, "file"), item.keys.slice(0, 2).join(", "))))}` +
+    `${list("Then update these packages", "They have a known critical flaw.", packages.map(item => row(item, `${item.critical} critical`, item.worst.join(", "))))}</div>`;
 }
 
-export function details(repo, report) {
-  const top = `<p><a href="/">All repositories</a></p><h1>${escape(repo)}</h1>`;
-  if (!report?.packages) return shell(repo, `${top}<p>${report?.error ? `Scan failed: ${escape(report.error)}` : "No finished scan yet."}</p>`);
-  const packages = report.packages.map(item => `<tr><td class="${escape(item.level)}">${escape(item.level)} ${escape(item.score)}</td>` +
-    `<td class="code">${escape(item.package)} ${escape(item.version)}</td><td class="code"><a rel="noreferrer" href="https://osv.dev/vulnerability/${encodeURIComponent(item.id)}">` +
-    `${escape(item.id)}</a></td><td class="code">${escape(item.file)}</td></tr>`).join("");
-  const secrets = report.secrets.map(item => `<tr><td class="${item.current ? "bad" : "warn"}">${item.current ? "In the code now" : "In history or another branch"}</td>` +
-    `<td>${escape(item.rule)}</td><td class="code">${escape(item.file)}:${escape(item.line)}</td><td class="code">${escape(item.commit)} ${escape(item.date)}</td></tr>`).join("");
-  const partly = report.unresolved?.length ? `<p class="warn">Indirect packages could not be looked up for <span class="code">${report.unresolved.map(escape).join(", ")}</span>. ` +
-    "Some may be missing, and versions given as a range are judged by the oldest allowed one. A lockfile fixes this.</p>" : "";
-  const none = "<tr><td>None found</td></tr>";
-  return shell(repo, `${top}<p>Commit <span class="code">${escape(report.commit)}</span>, scanned ${escape(report.finished.slice(0, 16).replace("T", " "))} UTC</p>` +
-    (report.error ? `<p class="bad">The latest scan failed (${escape(report.error)}), so these results are older.</p>` : "") +
-    `<h2>Possible secrets</h2><p>Values are never stored here.</p><div class="wrap"><table><tr><th>Where</th><th>Type</th><th>File</th><th>Commit</th></tr>${secrets || none}</table></div>` +
-    `<h2>Vulnerable packages</h2>${report.scanned_packages ? "" : "<p>No package lockfile was found, so packages were not checked.</p>"}${partly}` +
-    `<div class="wrap"><table><tr><th>Severity</th><th>Package</th><th>Advisory</th><th>File</th></tr>${packages || none}</table></div>`);
+export function overview(groups, { status, summaries, marks }) {
+  const platforms = Object.entries(groups).map(([name, repos]) => [name, repos.map(repo => ({ repo, ...standing(summaries[repo], marks[repo]) }))]);
+  const items = platforms.flatMap(([, list]) => list);
+  const [tone, big, rest] = headline(items);
+  const left = status.waiting.length + (status.running ? 1 : 0), busy = left > 0;
+  const last = items.map(item => item.finished).filter(Boolean).sort().at(-1);
+  const progress = busy ? `<p class="progress" role="status"><span style="--p:${Math.round(100 * (1 - left / Math.max(items.length, left)))}%"></span>Scanning ${escape(short(status.running?.repo ?? status.waiting[0]))}. ${left - 1 ? `${left - 1} more to go.` : "Last one."}</p>`
+    : `<p>${last ? `Last scanned ${day(last)}. ` : ""}Runs by itself on the 1st of each month.</p>`;
+  const rows = platforms.map(([name, list]) => `<section class="platform"><h3>${escape(name)} <span>${list.length}</span></h3><ul>${list.map(item =>
+    `<li data-name="${escape(`${item.repo} ${name}`.toLowerCase())}" data-state="${[item.keys.length && "keys", item.critical && "critical", item.error && "failed"].filter(Boolean).join(" ")}">` +
+    `<a href="${link(item.repo)}"><strong>${escape(short(item.repo))}</strong><span>${reason(item)}</span><time>${status.running?.repo === item.repo ? "scanning" : status.waiting.includes(item.repo) ? "queued" : day(item.finished)}</time></a></li>`).join("")}</ul></section>`).join("");
+  const total = state => items.filter(item => state === "failed" ? item.error : state === "keys" ? item.keys.length : item.critical).length;
+  const chip = (value, label) => `<label><input type="radio" name="show" value="${value}"${value ? "" : " checked"}><span>${label}</span></label>`;
+  return shell("Security scans", tone, `<header class="field"><div class="bar"><span>Security scans</span>${button("/scan", "Scan everything", { repo: "" }, "solid")}</div>` +
+    `<h1><b>${big}</b> ${rest}</h1>${progress}${skyline(platforms, Math.max(1, ...items.map(weight)))}</header><main>${start(items)}<noscript><style>.tools input,.tools fieldset{display:none}</style></noscript>` +
+    `<div class="tools"><h2>All repositories</h2><input type="search" id="find" placeholder="Find a repository" aria-label="Find a repository"><fieldset><legend>Show</legend>${chip("", "All")}${chip("keys", `Keys ${total("keys")}`)}` +
+    `${chip("critical", `Critical ${total("critical")}`)}${total("failed") ? chip("failed", `Failed ${total("failed")}`) : ""}</fieldset></div><div id="list">${rows}<p id="none" hidden>No repository matches.</p></div>` +
+    `<footer>A clean result does not prove that an app is safe. This page reads code; it does not attack running apps or check cloud settings.</footer></main>`, busy);
 }
-export const message = (title, text) => shell(title, `<h1>${escape(title)}</h1><p>${escape(text)}</p>`);
+
+// ---- One repository
+
+const NAMES = { "generic-api-key": "Password or key", "private-key": "Private key", "azure-ad-client-secret": "Microsoft app secret", "openai-api-key": "OpenAI key", "aws-access-token": "AWS key",
+  "gcp-api-key": "Google API key", "sendgrid-api-token": "SendGrid key", "github-pat": "GitHub token", "huggingface-access-token": "Hugging Face token", "stripe-access-token": "Stripe key",
+  "curl-auth-header": "Login in a curl command", "curl-auth-user": "Login in a curl command", jwt: "Signed token (JWT)", "pkcs12-file": "Certificate file" };
+const named = rule => NAMES[rule] ?? rule.replaceAll("-", " ").replace(/^./, letter => letter.toUpperCase());
+const source = (repo, commit, file, line) => `https://github.com/${repo}/blob/${encodeURIComponent(commit)}/${file.split("/").map(encodeURIComponent).join("/")}#L${Number(line)}`;
+
+function keyCard(repo, report, item) {
+  const spots = item.kinds.map(kind => `<li><b>${escape(named(kind.rule))}</b> ${kind.spots.slice(0, 8).map(spot =>
+    `<a rel="noreferrer" target="_blank" href="${escape(source(repo, spot.commit || report.commit, item.file, spot.line))}">${item.current ? `line ${escape(spot.line)}` : `${escape(spot.date)}`}</a>`).join(" ")}` +
+    `${kind.spots.length > 8 ? ` and ${kind.spots.length - 8} more` : ""}</li>`).join("");
+  const answer = { repo, keys: item.prints.join(" ") };
+  const actions = !item.prints.length ? "<small>Scan again to answer</small>"
+    : item.state ? `<span class="ok">${item.state === "replaced" ? "Replaced" : "Not a real key"}</span>${button("/mark", "Undo", { ...answer, state: "open" }, "quiet", item.file)}`
+    : button("/mark", item.count > 1 ? "I replaced them" : "I replaced it", { ...answer, state: "replaced" }, "quiet", item.file) + button("/mark", item.count > 1 ? "Not real keys" : "Not a real key", { ...answer, state: "harmless" }, "quiet", item.file);
+  return `<li class="card"><div><code>${escape(item.file)}</code><ul class="spots">${spots}</ul></div><div class="actions">${actions}</div></li>`;
+}
+
+function packageCard(item) {
+  const flaws = item.advisories.map(flaw => `<li><b class="${escape(flaw.level)}">${escape(flaw.level)}</b> <a rel="noreferrer" target="_blank" href="https://osv.dev/vulnerability/${encodeURIComponent(flaw.id)}">${escape(flaw.title || flaw.id)}</a></li>`).join("");
+  const target = item.fix ? `<span class="to">Update to ${escape(item.fix)}${item.unfixed ? `, ${count(item.unfixed, "flaw")} without a fix` : ""}</span>` : `<span class="to none">${item.known ? "No safe version listed" : ""}</span>`;
+  return `<li class="package"><details id="${escape(`${item.package} ${item.version}`)}"><summary><strong>${escape(item.package)}</strong><span class="from">${escape(item.version)}</span>${target}` +
+    `<b class="${escape(item.level)}">${escape(item.level)}</b><small>${count(item.advisories.length, "flaw")}</small></summary><ul>${flaws}</ul><p>In ${item.files.map(file => `<code>${escape(file)}</code>`).join(", ")}</p></details></li>`;
+}
+
+export function details(repo, report, marks, status) {
+  const queued = status.running?.repo === repo ? "Scanning now" : status.waiting.includes(repo) ? "Waiting to be scanned" : "";
+  const top = (tone, big, rest) => `<header class="field small"><div class="bar"><a href="/">All repositories</a>${queued ? `<span role="status">${queued}</span>` : button("/scan", "Scan again", { repo, back: "1" }, "solid")}</div>` +
+    `<h1><b>${escape(short(repo))}</b> ${big}</h1><p>${rest}</p></header>`;
+  const failed = report?.error ? `<p class="alert"><b>The last scan failed.</b> ${escape(report.error)}${report.packages ? " The results below are older." : ""}</p>` : "";
+  if (!report?.packages) return shell(repo, "calm", `${top("calm", "has no results yet.", "")}<main>${failed}</main>`, Boolean(queued));
+
+  const files = keyFiles(report, marks), updates = packageUpdates(report);
+  const pick = group => files.filter(item => item.group === group && !item.state);
+  const [likely, unsure, sample, old] = ["likely", "unsure", "sample", "old"].map(pick), done = files.filter(item => item.state);
+  const critical = updates.filter(item => item.level === "critical"), other = updates.filter(item => item.level !== "critical");
+  const tone = likely.length ? "red" : critical.length ? "amber" : "calm";
+  const cards = list => `<ul class="cards">${list.map(item => keyCard(repo, report, item)).join("")}</ul>`;
+  const fold = (id, title, hint, list) => list.length ? `<details class="fold" id="${id}"><summary>${title} <span>${list.length}</span></summary><p>${hint}</p>${cards(list)}</details>` : "";
+  const packages = !report.scanned_packages ? "<p>There is no lockfile, so packages could not be checked.</p>" : !updates.length ? '<p class="ok">No known flaws in its packages.</p>'
+    : `<ul class="packages">${(critical.length ? critical : other).map(packageCard).join("")}</ul>` + (critical.length && other.length ? `<details class="fold" id="less"><summary>Less urgent <span>${other.length}</span></summary><ul class="packages">${other.map(packageCard).join("")}</ul></details>` : "");
+  const partly = report.unresolved?.length ? `<p class="alert">Indirect packages could not be looked up for ${report.unresolved.map(file => `<code>${escape(file)}</code>`).join(", ")}. ` +
+    "Some may be missing, and version ranges are judged by the oldest allowed one. A lockfile fixes this.</p>" : "";
+  const big = likely.length ? `has ${count(likely.length, "file")} to check.` : critical.length ? `needs ${count(critical.length, "critical update")}.` : "has nothing urgent.";
+  return shell(repo, tone, `${top(tone, big, `<a rel="noreferrer" target="_blank" href="https://github.com/${escape(repo)}">${escape(repo)}</a> at ${escape(report.commit)}, scanned ${day(report.finished)}`)}<main>${failed}` +
+    `<section><h2>Keys</h2>${likely.length ? `<p>These look most like real keys. That is a guess from the file and the type, so open each one. Values are never stored here.</p>${cards(likely)}`
+      : `<p class="ok">${done.length ? "You have dealt with every file that looked like a real key." : "Nothing looks like a real key."}</p>`}` +
+    fold("unsure", "Probably fine", "Text that looks random but sits in ordinary code.", unsure) + fold("sample", "Tests and documentation", "Usually made-up values.", sample) +
+    fold("old", "In old history or another branch", "Not in the current code. A real key here still works until you replace it.", old) + fold("done", "Dealt with", "Your answer counts for exactly these keys, wherever they were copied. Any other key shows up again.", done) +
+    `</section><section><h2>Packages</h2>${partly}${packages}</section></main>`, Boolean(queued));
+}
+export const message = (title, text) => shell(title, "calm", `<header class="field small"><div class="bar"><a href="/">All repositories</a></div><h1><b>${escape(title)}</b></h1><p>${escape(text)}</p></header>`);

@@ -15,10 +15,10 @@ job: dict[str, Any] = {"state": "idle"}
 guard = threading.Lock()
 
 
-def work(repo: str) -> None:
+def work(repo: str, salt: str) -> None:
     global job
     try:
-        outcome = {"state": "done", "repo": repo, "report": scan.scan_repo(repo)}
+        outcome = {"state": "done", "repo": repo, "report": scan.scan_repo(repo, salt)}
     except Exception as error:  # reported to the Worker, which shows it on the page
         outcome = {"state": "failed", "repo": repo, "error": str(error) if isinstance(error, RuntimeError) else type(error).__name__}
     with guard:
@@ -41,12 +41,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         global job
-        repo = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))["repo"]
+        order = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+        repo = order["repo"]
         with guard:
             if job["state"] == "running":
                 return self.reply(409, {"state": "running", "repo": job["repo"]})
             job = {"state": "running", "repo": repo}
-        threading.Thread(target=work, args=(repo,), daemon=True).start()
+        threading.Thread(target=work, args=(repo, order["salt"]), daemon=True).start()
         self.reply(202, {"state": "running", "repo": repo})
 
     def log_message(self, format: str, *args: Any) -> None:

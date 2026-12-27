@@ -1,6 +1,7 @@
 import { Container } from "@cloudflare/containers";
 import { DurableObject } from "cloudflare:workers";
 import { handle } from "./app.mjs";
+import { Desk } from "./desk.mjs";
 import { githubFetch } from "./github.mjs";
 import { Queue, slug } from "./queue.mjs";
 import targets from "./targets.json";
@@ -16,9 +17,9 @@ export class Scanner extends Container {
   interceptHttps = true;
   allowedHosts = ["github.com", "api.osv.dev", "maven-central.storage-download.googleapis.com", "pypi.org", "files.pythonhosted.org"];
 
-  async begin(repo) {
+  async begin(repo, salt) {
     await this.startAndWaitForPorts({ cancellationOptions: { instanceGetTimeoutMS: 120_000, portReadyTimeoutMS: 60_000 } });
-    const response = await this.containerFetch(new Request("http://container/", { method: "POST", body: JSON.stringify({ repo }) }));
+    const response = await this.containerFetch(new Request("http://container/", { method: "POST", body: JSON.stringify({ repo, salt }) }));
     if (response.status !== 202) throw new Error("The scan was not accepted");
   }
   async result() {
@@ -48,16 +49,19 @@ export class ScanQueue extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     const scanner = env.SCANNER.jurisdiction("eu").getByName("one");
-    this.queue = new Queue(ctx.storage, reportStore(env.REPORTS),
-      { start: repo => scanner.begin(repo), result: () => scanner.result(), stop: () => scanner.end() });
+    this.desk = new Desk(ctx.storage, reportStore(env.REPORTS));
+    this.queue = new Queue(ctx.storage, this.desk,
+      { start: async repo => scanner.begin(repo, await this.desk.salt()), result: () => scanner.result(), stop: () => scanner.end() });
   }
-  status() { return this.queue.status(); }
+  async overview(repos) { return { ...await this.desk.overview(repos), status: await this.queue.status() }; }
+  async repository(repo) { return { ...await this.desk.repository(repo), status: await this.queue.status() }; }
+  mark(repo, prints, state) { return this.desk.mark(repo, prints, state); }
   add(repos) { return this.queue.add(repos); }
   alarm() { return this.queue.tick(); }
 }
 
 const queue = env => env.QUEUE.jurisdiction("eu").getByName("one");
 export default {
-  fetch: (request, env) => handle(request, env, targets.groups, queue(env), reportStore(env.REPORTS)),
+  fetch: (request, env) => handle(request, env, targets.groups, queue(env)),
   scheduled: (_event, env) => queue(env).add(repos),
 };

@@ -1,6 +1,6 @@
 # security-scan
 
-A small private page that checks all your GitHub repositories for leaked keys and
+A private page that checks all your GitHub repositories for leaked keys and
 vulnerable packages, once a month or when you press a button. It runs on your own
 Cloudflare account.
 
@@ -11,6 +11,17 @@ for secrets, in the current files and the whole Git history, and
 [osv-scanner](https://github.com/google/osv-scanner) for packages with known
 vulnerabilities. This project adds the page, the queue, the schedule and the
 isolation around them. It uses no AI.
+
+## What you see
+
+- **The colour is the status:** red when a file may hold a real key, amber when a package has a
+  critical flaw, green when nothing is urgent. Each bar is one repository.
+- **Keys that look real come first.** Tests, documentation and ordinary code are listed separately.
+  The order is a guess from the file and the type of key.
+- **Packages become updates.** Instead of a list of advisories, you get the next release that none of
+  the known flaws affect.
+- **Your answers stick.** Mark a key as replaced or not real and it is settled everywhere it was
+  copied. A different key always shows up again, even in the same file and line.
 
 ## How it works
 
@@ -28,7 +39,8 @@ Worker + queue ── one repository at a time ──▶ container, stopped when
   Worker, which adds a read-only key and refuses any repository not on your list.
 - **It can reach only** GitHub, `api.osv.dev`, PyPI and Google's Maven Central mirror.
 - **Scanned code is never run**, and a repository's own scanner settings are ignored.
-- **Secret values are never stored.** Reports hold the file, line and type.
+- **Secret values are never stored.** Reports hold the file, line, type and a fingerprint, made with
+  a random key that stays in the Worker.
 - **The page fails closed.** The Worker checks the Cloudflare Access token and your email
   itself, so without a working Access setup nobody gets in.
 
@@ -95,7 +107,17 @@ first deploy, remove `constraints` and the bucket's `jurisdiction` in `wrangler.
 
 `npm test` runs the Worker and scanner tests. They need no Cloudflare account.
 
+| File | Job |
+| --- | --- |
+| `worker.mjs` | Cloudflare bindings, the container and the schedule |
+| `queue.mjs` | One scan at a time, with retries |
+| `desk.mjs` | Your answers and a short summary of each report |
+| `model.mjs` | What counts as urgent |
+| `page.mjs`, `public/` | The pages |
+| `container/` | The scan itself |
+
 ## Licence
 
 [MIT](LICENSE). gitleaks (MIT) and osv-scanner (Apache-2.0) are downloaded, with pinned
-checksums, when the container is built.
+checksums, when the container is built. The typeface is [Archivo](public/archivo-license.txt)
+(SIL Open Font License).

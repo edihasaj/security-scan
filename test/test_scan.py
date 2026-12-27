@@ -14,6 +14,27 @@ class Parsing(unittest.TestCase):
         self.assertEqual([(item["id"], item["level"]) for item in found], [("GHSA-x", "critical"), ("CVE-2", "critical"), ("GHSA-y", "unknown")])
         self.assertEqual(found[0]["file"], "package-lock.json")
 
+    def test_suggests_a_version_that_no_known_flaw_affects(self):
+        def advisory(name, *spans, found="GHSA-x"):
+            return {"id": found, "summary": "Bad thing", "affected": [{"package": {"name": name}, "ranges": [
+                {"type": "SEMVER", "events": [{"introduced": start}, *([{"fixed": fix}] if fix else [])]} for start, fix in spans]}]}
+
+        def fix(*advisories, version="5.4.19"):
+            return scan.safe_version({"name": "a", "version": version}, list(advisories))[0]
+        self.assertEqual(fix(advisory("a", ("0", "4.5.14"), ("6.0.0", "6.3.4"), ("5.0.0", "5.4.20"))), "5.4.20")
+        self.assertEqual(fix(advisory("a", ("0", "6.3.4"))), "6.3.4")
+        # 6.0.0 settles the second flaw but still has the first one.
+        self.assertEqual(fix(advisory("a", ("5.0.0", "5.4.20"), ("6.0.0", "6.0.1")), advisory("a", ("0", "6.0.0"), found="GHSA-y")), "6.0.1")
+        self.assertEqual(fix(advisory("a", ("0", "2.0.0-rc.1")), version="2.0.0"), "")
+        self.assertEqual(fix(advisory("A", ("0", "5.5.0"))), "5.5.0")
+        self.assertEqual(fix(advisory("b", ("0", "5.5.0"))), "")
+        package = {"name": "a", "version": "5.4.19"}
+        report = {"results": [{"source": {"path": "/c/lock"}, "packages": [{"package": package,
+                   "groups": [{"ids": ["GHSA-x"], "max_severity": "9.8"}, {"ids": ["GHSA-z"], "max_severity": "7"}],
+                   "vulnerabilities": [advisory("a", ("0", "5.4.20")), advisory("a", ("0", ""), found="GHSA-z")]}]}]}
+        self.assertEqual([(item["id"], item["title"], item["fix"]) for item in scan.parse_osv(report, Path("/c"))],
+                         [("GHSA-x", "Bad thing", "5.4.20"), ("GHSA-z", "Bad thing", "")])
+
     def test_names_manifests_that_were_only_partly_checked(self):
         output = ("failed resolution for tmp/scan-1/clone/api/pom.xml: failed resolving {Maven:a:b[Concrete:1] {}}: no answer\n"
                   "Error running transitivedependency/pomxml enricher: failed resolution for tmp/scan-1/clone/api/pom.xml: failed\n")
@@ -24,6 +45,12 @@ class Parsing(unittest.TestCase):
         leak = {"RuleID": "jwt", "File": "a.env", "StartLine": 2, "Commit": "f" * 40, "Date": "2026-01-01T00:00:00Z", "Secret": "S3CRET", "Line": "S3CRET"}
         found = scan.parse_gitleaks([leak, {**leak, "File": "old.env"}], [{**leak, "File": "/c/a.env", "Commit": ""}], Path("/c"))
         self.assertEqual([(item["file"], item["current"]) for item in found], [("a.env", True), ("old.env", False)])
+        self.assertNotIn("S3CRET", str(found))
+        root, other = Path("/c"), {**leak, "Secret": "0THER"}
+        found = scan.parse_gitleaks([leak, other, {**other, "Commit": "a" * 40}], [{**leak, "File": "/c/a.env"}], root, "salt")
+        self.assertEqual([item["current"] for item in found], [True, False], "an older, different key in the same file is still reported")
+        self.assertNotEqual(found[0]["print"], found[1]["print"])
+        self.assertNotEqual(found[0]["print"], scan.parse_gitleaks([], [leak], root, "other salt")[0]["print"])
         self.assertNotIn("S3CRET", str(found))
 
     def test_only_a_failed_clone_explains_itself(self):

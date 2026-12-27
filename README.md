@@ -26,7 +26,7 @@ Worker + queue ── one repository at a time ──▶ container, stopped when
 
 - **The container never gets a GitHub key.** Its requests to GitHub pass through the
   Worker, which adds a read-only key and refuses any repository not on your list.
-- **It can reach only** GitHub, `api.osv.dev`, Maven Central and PyPI.
+- **It can reach only** GitHub, `api.osv.dev`, PyPI and Google's Maven Central mirror.
 - **Scanned code is never run**, and a repository's own scanner settings are ignored.
 - **Secret values are never stored.** Reports hold the file, line and type.
 - **The page fails closed.** The Worker checks the Cloudflare Access token and your email

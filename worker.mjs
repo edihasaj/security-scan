@@ -14,7 +14,7 @@ export class Scanner extends Container {
   sleepAfter = "10m";
   enableInternet = false;
   interceptHttps = true;
-  allowedHosts = ["github.com", "api.osv.dev", "repo.maven.apache.org", "pypi.org", "files.pythonhosted.org"];
+  allowedHosts = ["github.com", "api.osv.dev", "maven-central.storage-download.googleapis.com", "pypi.org", "files.pythonhosted.org"];
 
   async begin(repo) {
     await this.startAndWaitForPorts({ cancellationOptions: { instanceGetTimeoutMS: 120_000, portReadyTimeoutMS: 60_000 } });

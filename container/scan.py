@@ -19,6 +19,7 @@ from typing import Any
 INSTALLED = Path(__file__).resolve().parent
 LEVELS = ("critical", "high", "medium", "low", "unknown")
 OSV_NO_PACKAGES = 128
+MAVEN = "https://maven-central.storage-download.googleapis.com/maven2"  # Maven Central itself refuses requests from Cloudflare
 
 
 def now() -> str:
@@ -100,8 +101,8 @@ def scan_clone(repo: str, clone: Path, work: Path) -> dict[str, Any]:
     (clone / ".gitleaksignore").unlink(missing_ok=True)  # gitleaks always reads this one from the target
     commit = subprocess.check_output(git("-C", str(clone), "rev-parse", "--short", "HEAD"), text=True).strip()
     osv, past, present = work / "osv.json", work / "history.json", work / "current.json"
-    # The default lookup service speaks gRPC, which cannot pass through the Worker. "native" asks Maven Central and PyPI over HTTPS.
-    code, output = run("osv-scanner", ["osv-scanner", "scan", "source", "--recursive", "--no-ignore", "--no-call-analysis=all", "--data-source", "native",
+    # The default lookup service speaks gRPC, which cannot pass through the Worker. "native" asks a Maven registry and PyPI over HTTPS.
+    code, output = run("osv-scanner", ["osv-scanner", "scan", "source", "--recursive", "--no-ignore", "--no-call-analysis=all", "--data-source", "native", "--maven-registry", MAVEN,
                                "--config", str(INSTALLED / "osv-scanner.toml"), "--format", "json", "--output-file", str(osv),
                                str(clone)], ok=(0, 1, OSV_NO_PACKAGES))
     leaks = ["--config", str(INSTALLED / "gitleaks.toml"), "--redact=100", "--no-banner", "--report-format", "json", "--exit-code", "0"]

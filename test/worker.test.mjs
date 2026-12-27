@@ -3,7 +3,7 @@ import test from "node:test";
 import { signedIn } from "../access.mjs";
 import { handle } from "../app.mjs";
 import { githubFetch, repositoryRead } from "../github.mjs";
-import { overview } from "../page.mjs";
+import { details, overview } from "../page.mjs";
 import { LIMIT_MS, Queue } from "../queue.mjs";
 
 const REPO = "acme/app", ORIGIN = "https://scan.example.workers.dev";
@@ -147,6 +147,13 @@ test("an error that never goes away does not block the next repository", async (
 
 test("a repository without a lockfile does not look clean", () => {
   assert.match(overview({ Acme: [REPO] }, new Map([[REPO, report({ scanned_packages: false })]]), { waiting: [], running: null }), /Not checked: no lockfile/);
+});
+
+test("packages that were only partly checked are marked", () => {
+  const partial = report({ unresolved: ["api/<b>.xml"] });
+  assert.match(overview({ Acme: [REPO] }, new Map([[REPO, partial]]), { waiting: [], running: null }), /only partly checked/);
+  assert.match(details(REPO, partial), /could not be looked up for .*api\/&#60;b&#62;\.xml/);
+  assert.doesNotMatch(details(REPO, report()), /could not be looked up/);
 });
 
 test("a container that never starts does not block the next repository", async () => {

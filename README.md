@@ -26,7 +26,7 @@ Worker + queue ── one repository at a time ──▶ container, stopped when
 
 - **The container never gets a GitHub key.** Its requests to GitHub pass through the
   Worker, which adds a read-only key and refuses any repository not on your list.
-- **It can reach three hosts only:** GitHub, `api.osv.dev` and `api.deps.dev`.
+- **It can reach only** GitHub, `api.osv.dev`, Maven Central and PyPI.
 - **Scanned code is never run**, and a repository's own scanner settings are ignored.
 - **Secret values are never stored.** Reports hold the file, line and type.
 - **The page fails closed.** The Worker checks the Cloudflare Access token and your email
@@ -37,6 +37,9 @@ Worker + queue ── one repository at a time ──▶ container, stopped when
 It does not attack running apps, find flaws in your logic or check cloud settings.
 gitleaks skips some paths, such as `node_modules`, vendored code and lockfiles, does not open
 archives, and obeys an inline `gitleaks:allow` comment.
+
+Packages are checked most reliably from a lockfile. For `requirements.txt` and `pom.xml`, indirect
+packages are looked up online, and the page says so when that fails.
 
 Many "possible secrets" are test values, so each one needs a human look. A clean
 result does not prove that an app is safe.

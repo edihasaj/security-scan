@@ -29,8 +29,9 @@ function row(repo, report, busy) {
       number(report.secrets.length - current, "warn") + `<td class="n">${report.new === null ? "first scan" : escape(report.new)}</td>` +
       `<td class="date">${escape(report.finished.slice(0, 10))}</td>`;
   }
+  const partly = report?.unresolved?.length ? '<br><span class="warn">Packages only partly checked</span>' : "";
   const note = report?.error ? `<br><span class="bad">Last scan failed: ${escape(report.error)}</span>` : "";
-  return `<tr><td><a href="/r/${encodeURIComponent(repo)}">${escape(repo)}</a>${note}</td>${cells}<td>${button("Scan", repo, busy, true)}</td></tr>`;
+  return `<tr><td><a href="/r/${encodeURIComponent(repo)}">${escape(repo)}</a>${note}${partly}</td>${cells}<td>${button("Scan", repo, busy, true)}</td></tr>`;
 }
 
 export function overview(groups, reports, { waiting, running }) {
@@ -53,11 +54,13 @@ export function details(repo, report) {
     `${escape(item.id)}</a></td><td class="code">${escape(item.file)}</td></tr>`).join("");
   const secrets = report.secrets.map(item => `<tr><td class="${item.current ? "bad" : "warn"}">${item.current ? "In the code now" : "In history or another branch"}</td>` +
     `<td>${escape(item.rule)}</td><td class="code">${escape(item.file)}:${escape(item.line)}</td><td class="code">${escape(item.commit)} ${escape(item.date)}</td></tr>`).join("");
+  const partly = report.unresolved?.length ? `<p class="warn">Indirect packages could not be looked up for <span class="code">${report.unresolved.map(escape).join(", ")}</span>. ` +
+    "Some may be missing, and versions given as a range are judged by the oldest allowed one. A lockfile fixes this.</p>" : "";
   const none = "<tr><td>None found</td></tr>";
   return shell(repo, `${top}<p>Commit <span class="code">${escape(report.commit)}</span>, scanned ${escape(report.finished.slice(0, 16).replace("T", " "))} UTC</p>` +
     (report.error ? `<p class="bad">The latest scan failed (${escape(report.error)}), so these results are older.</p>` : "") +
     `<h2>Possible secrets</h2><p>Values are never stored here.</p><div class="wrap"><table><tr><th>Where</th><th>Type</th><th>File</th><th>Commit</th></tr>${secrets || none}</table></div>` +
-    `<h2>Vulnerable packages</h2>${report.scanned_packages ? "" : "<p>No package lockfile was found, so packages were not checked.</p>"}` +
+    `<h2>Vulnerable packages</h2>${report.scanned_packages ? "" : "<p>No package lockfile was found, so packages were not checked.</p>"}${partly}` +
     `<div class="wrap"><table><tr><th>Severity</th><th>Package</th><th>Advisory</th><th>File</th></tr>${packages || none}</table></div>`);
 }
 export const message = (title, text) => shell(title, `<h1>${escape(title)}</h1><p>${escape(text)}</p>`);

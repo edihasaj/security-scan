@@ -1,7 +1,7 @@
 """Scan one repository for known-vulnerable packages and committed secrets.
 
 Clones the repository, never runs its code, and deletes the clone afterwards.
-A scanned repository cannot switch off its own findings: both tools get our configuration.
+Both tools get our configuration, so a scanned repository's own settings do not count.
 Reports hold no secret values: gitleaks redacts them, and its raw output is deleted after parsing.
 """
 

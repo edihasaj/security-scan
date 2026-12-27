@@ -119,6 +119,32 @@ test("a storage error does not strand the queue", async () => {
   assert.equal(w.storage.alarm, null);
 });
 
+test("a scan asked for while the container stops is not forgotten", async () => {
+  const w = world();
+  await w.queue.add([REPO]);
+  await w.queue.tick();
+  w.scanner.job = { state: "done", repo: REPO, report: report() };
+  const stop = w.scanner.stop;
+  w.scanner.stop = async () => { await w.queue.add(["acme/two"]); await stop(); };
+  await w.queue.tick();
+  assert.notEqual(w.storage.alarm, null);
+  w.scanner.stop = stop;
+  await w.queue.tick();
+  assert.equal((await w.queue.status()).running.repo, "acme/two");
+});
+
+test("an error that never goes away does not block the next repository", async () => {
+  const w = world();
+  await w.queue.add([REPO, "acme/two"]);
+  await w.queue.tick();
+  w.scanner.job = { state: "done", repo: REPO, report: { broken: true } };
+  w.queue.reports.save = async () => { throw Error("storage"); };
+  for (let tick = 0; tick < 5; tick++) await assert.rejects(w.queue.tick());
+  assert.equal(w.log.at(-1), "stop");
+  await w.queue.tick();
+  assert.equal((await w.queue.status()).running.repo, "acme/two");
+});
+
 test("a repository without a lockfile does not look clean", () => {
   assert.match(overview({ Acme: [REPO] }, new Map([[REPO, report({ scanned_packages: false })]]), { waiting: [], running: null }), /Not checked: no lockfile/);
 });
@@ -151,6 +177,8 @@ test("GitHub access is limited to reading listed repositories", async () => {
   assert.equal(sent[0].headers.get("Authorization"), `Basic ${btoa("x-access-token:secret")}`);
   assert.equal(sent[0].headers.get("Cookie"), null);
   assert.equal((await githubFetch(request, {}, [REPO], send)).status, 403);
+  const moved = await githubFetch(request, { GITHUB_TOKEN_ACME: "secret" }, [REPO], async () => new Response(null, { status: 301, headers: { Location: "https://github.com/acme/new" } }));
+  assert.match(`${moved.status} ${await moved.text()}`, /^404 Repository moved/);
 });
 
 test("the page needs sign-in, and a scan needs this site and a listed repository", async () => {
@@ -214,5 +242,9 @@ test("only a valid Cloudflare Access token for this app signs in", async context
   assert.equal(await enter(await token({}, real.privateKey, { alg: "none" })), false);
   assert.equal(await enter(await token(), settings, "https://other.example"), false);
   assert.equal(await enter(await token(), settings, ORIGIN, { Origin: "https://evil.example" }), false);
+  const owned = { ...settings, OWNER_EMAILS: "Me@example.com, two@example.com" };
+  assert.equal(await enter(await token({ email: "me@example.com" }), owned), true);
+  assert.equal(await enter(await token({ email: "other@example.com" }), owned), false);
+  assert.equal(await enter(await token(), owned), false);
   for (const name of Object.keys(settings)) assert.equal(await enter(await token(), { ...settings, [name]: "" }), false, name);
 });

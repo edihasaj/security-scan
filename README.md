@@ -27,15 +27,17 @@ Worker + queue ── one repository at a time ──▶ container, stopped when
 - **The container never gets a GitHub key.** Its requests to GitHub pass through the
   Worker, which adds a read-only key and refuses any repository not on your list.
 - **It can reach three hosts only:** GitHub, `api.osv.dev` and `api.deps.dev`.
-- **Scanned code is never run**, and a repository's own scanner settings are ignored,
-  so it cannot hide its findings. An inline `gitleaks:allow` comment still silences one line.
+- **Scanned code is never run**, and a repository's own scanner settings are ignored.
 - **Secret values are never stored.** Reports hold the file, line and type.
-- **The page fails closed.** The Worker checks the Cloudflare Access token itself, so
-  without a working Access application nobody gets in.
+- **The page fails closed.** The Worker checks the Cloudflare Access token and your email
+  itself, so without a working Access setup nobody gets in.
 
 ## What it does not do
 
 It does not attack running apps, find flaws in your logic or check cloud settings.
+gitleaks skips some paths, such as `node_modules`, vendored code and lockfiles, does not open
+archives, and obeys an inline `gitleaks:allow` comment.
+
 Many "possible secrets" are test values, so each one needs a human look. A clean
 result does not prove that an app is safe.
 
@@ -43,7 +45,7 @@ If it finds a real key, replace the key. Deleting it from the code leaves it in 
 
 ## Set it up
 
-You need Node 22 or newer, Python 3, Docker, and a Cloudflare account on the Workers Paid plan,
+You need Node 22.19 or newer, Python 3.11 or newer, Docker, and a Cloudflare account on the Workers Paid plan,
 which Containers require.
 
 1. Copy the settings. Git ignores your copies.
@@ -54,8 +56,9 @@ which Containers require.
    cp wrangler.example.jsonc wrangler.jsonc
    ```
 
-2. List your repositories in `targets.json`, and put your account ID and `workers.dev`
-   address in `wrangler.jsonc`.
+2. List your repositories in `targets.json`. In `wrangler.jsonc`, set your account ID,
+   your email in `OWNER_EMAILS` (commas between several), and your `workers.dev` address
+   without a slash at the end.
 
 3. Create the bucket and deploy. The page refuses everyone at this point.
 
@@ -65,9 +68,10 @@ which Containers require.
    npm run deploy
    ```
 
-4. In Cloudflare Zero Trust, add a self-hosted Access application for the page's address
-   that allows only your email. Put its audience tag and your team domain in
-   `wrangler.jsonc`, then run `npm run deploy` again.
+4. In the Cloudflare dashboard, open the Worker's **Settings → Domains & Routes** and enable
+   Cloudflare Access for the `workers.dev` address. Edit its policy so it allows only your
+   email. Put the application's audience tag and your team domain in `wrangler.jsonc`,
+   then run `npm run deploy` again.
 
 5. For each GitHub owner, create a
    [fine-grained token](https://github.com/settings/personal-access-tokens/new) with
@@ -80,8 +84,9 @@ which Containers require.
 
 Open the page and press **Scan everything**. The schedule is the `crons` line in `wrangler.jsonc`.
 
-Data stays in Cloudflare's EU jurisdiction. To change that, remove `jurisdiction` in
-`wrangler.jsonc` and the two `.jurisdiction("eu")` calls in `worker.mjs` before the first deploy.
+Reports, the queue and the container use Cloudflare's EU jurisdiction. To change that before the
+first deploy, remove `constraints` and the bucket's `jurisdiction` in `wrangler.jsonc`, the two
+`.jurisdiction("eu")` calls in `worker.mjs`, and `--jurisdiction eu` in step 3.
 
 ## Develop
 

@@ -3,6 +3,7 @@ export const POLL_MS = 10_000;
 export const LIMIT_MS = 40 * 60_000;
 const ATTEMPTS = 2;
 const LOST_POLLS = 6;
+const MAX_ERRORS = 5;
 const SAFETY_MS = 5 * 60_000;
 
 export const slug = repo => repo.replace("/", "__");
@@ -30,15 +31,32 @@ export class Queue {
     // Replaced below. If this tick dies halfway, the queue still wakes up and carries on.
     await this.storage.setAlarm(this.clock() + SAFETY_MS);
     const { waiting, running } = await this.status();
-    if (running) await this.check(running);
-    else if (waiting.length) await this.begin({ repo: waiting[0], attempt: 1 }, waiting.slice(1));
+    try {
+      if (running) await this.check(running);
+      else if (waiting.length) await this.begin({ repo: waiting[0], attempt: 1 }, waiting.slice(1));
+    } catch (error) {
+      await this.stumble();
+      throw error;
+    }
     const after = await this.status();
     if (after.running) await this.storage.setAlarm(this.clock() + POLL_MS);
     else if (after.waiting.length) await this.storage.setAlarm(this.clock());
     else {
       await this.scanner.stop();
-      await this.storage.deleteAlarm();
+      // Someone may have asked for a scan while the container was stopping.
+      if ((await this.status()).waiting.length) await this.storage.setAlarm(this.clock());
+      else await this.storage.deleteAlarm();
     }
+  }
+  // An error that never goes away must not keep the container running and block the other repositories.
+  async stumble() {
+    const { running } = await this.status();
+    if (!running) return;
+    const errors = (running.errors ?? 0) + 1;
+    if (errors < MAX_ERRORS) return this.storage.put("running", { ...running, errors });
+    console.error(`Gave up on ${running.repo} after ${errors} errors`);
+    await this.storage.delete("running");
+    await this.scanner.stop();
   }
   async begin(job, waiting) {
     const running = { ...job, since: this.clock() };

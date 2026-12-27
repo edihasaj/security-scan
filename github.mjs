@@ -25,6 +25,7 @@ export async function githubFetch(request, env, repos, send = fetch) {
   const response = await send(request.url, { method: request.method, headers, redirect: "manual",
     body: request.method === "POST" ? await request.arrayBuffer() : undefined });
   console.log(`GitHub answered ${response.status} to ${request.method} for ${repo}`);
+  if (response.status >= 300 && response.status < 400) return new Response("Repository moved. Update its name in targets.json", { status: 404 });
   // The runtime unpacks compressed bodies but keeps their headers, which git cannot read. Pass on only what git needs.
   return new Response(response.body, { status: response.status, headers: {
     "Content-Type": response.headers.get("Content-Type") ?? "application/octet-stream", "Cache-Control": "no-cache" } });

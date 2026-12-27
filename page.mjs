@@ -41,7 +41,7 @@ export function overview(groups, reports, { waiting, running }) {
     repos.map(repo => row(repo, reports.get(repo), waiting.includes(repo) || running?.repo === repo)).join("")).join("");
   return shell("Security scans", `<h1>Security scans</h1><p>${status}</p><p>${button("Scan everything", "", waiting.length > 0)}</p>` +
     '<div class="wrap"><table><tr><th>Repository</th><th>Critical packages</th><th>High packages</th><th>Other packages</th><th>Possible secrets now</th>' +
-    `<th>Only in history</th><th>New</th><th>Scanned</th><th></th></tr>${rows}</table></div>` +
+    `<th>History or other branches</th><th>New</th><th>Scanned</th><th></th></tr>${rows}</table></div>` +
     "<p>Possible secrets need a human look: some are test values. Finding none does not prove an app is safe. Attack tests are not part of this page.</p>", active);
 }
 
@@ -51,7 +51,7 @@ export function details(repo, report) {
   const packages = report.packages.map(item => `<tr><td class="${escape(item.level)}">${escape(item.level)} ${escape(item.score)}</td>` +
     `<td class="code">${escape(item.package)} ${escape(item.version)}</td><td class="code"><a rel="noreferrer" href="https://osv.dev/vulnerability/${encodeURIComponent(item.id)}">` +
     `${escape(item.id)}</a></td><td class="code">${escape(item.file)}</td></tr>`).join("");
-  const secrets = report.secrets.map(item => `<tr><td class="${item.current ? "bad" : "warn"}">${item.current ? "In the code now" : "Only in history"}</td>` +
+  const secrets = report.secrets.map(item => `<tr><td class="${item.current ? "bad" : "warn"}">${item.current ? "In the code now" : "In history or another branch"}</td>` +
     `<td>${escape(item.rule)}</td><td class="code">${escape(item.file)}:${escape(item.line)}</td><td class="code">${escape(item.commit)} ${escape(item.date)}</td></tr>`).join("");
   const none = "<tr><td>None found</td></tr>";
   return shell(repo, `${top}<p>Commit <span class="code">${escape(report.commit)}</span>, scanned ${escape(report.finished.slice(0, 16).replace("T", " "))} UTC</p>` +

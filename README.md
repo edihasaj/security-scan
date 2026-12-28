@@ -2,15 +2,23 @@
 
 A private page that checks all your GitHub repositories for leaked keys and
 vulnerable packages, once a month or when you press a button. It runs on your own
-Cloudflare account.
+Cloudflare account. Beside it, you can attack a throwaway copy of an app with two AI
+tools and keep their totals on the same page.
 
 ![The overview page, with invented example repositories](docs/page.png)
 
-The finding is done by two open-source tools: [gitleaks](https://github.com/gitleaks/gitleaks)
-for secrets, in the current files and the whole Git history, and
-[osv-scanner](https://github.com/google/osv-scanner) for packages with known
-vulnerabilities. This project adds the page, the queue, the schedule and the
-isolation around them. It uses no AI.
+Four open-source tools do the finding:
+
+| Tool | Finds | Runs | Uses AI |
+| --- | --- | --- | --- |
+| [gitleaks](https://github.com/gitleaks/gitleaks) | Keys and passwords, in the current files and the whole Git history | By itself, on Cloudflare | No |
+| [osv-scanner](https://github.com/google/osv-scanner) | Packages with known vulnerabilities | By itself, on Cloudflare | No |
+| [Shannon](https://github.com/KeygraphHQ/shannon) | Flaws it can exploit in a running web app or API | When you start it, on your computer | Yes |
+| [Strix](https://github.com/usestrix/strix) | Flaws in source code, a running app, or both | When you start it, on your computer | Yes |
+
+This project adds the page, the queue, the schedule and the isolation around the first two.
+Shannon and Strix are separate programs that you install and run yourself. See
+[Attack tests](#attack-tests).
 
 ## What you see
 
@@ -52,7 +60,8 @@ Worker + queue ── one repository at a time ──▶ container, stopped when
 
 ## What it does not do
 
-It does not attack running apps, find flaws in your logic or check cloud settings.
+The scan does not attack running apps, find flaws in your logic or check cloud settings.
+[Attack tests](#attack-tests) cover part of that, but the page never starts them.
 gitleaks skips some paths, such as `node_modules`, vendored code and lockfiles, does not open
 archives, and obeys an inline `gitleaks:allow` comment.
 
@@ -109,14 +118,56 @@ Reports, the queue and the container use Cloudflare's EU jurisdiction. To change
 first deploy, remove `constraints` and the bucket's `jurisdiction` in `wrangler.jsonc`, the two
 `.jurisdiction("eu")` calls in `worker.mjs`, and `--jurisdiction eu` in step 3.
 
-### Optional external summaries
+## Attack tests
 
-To show the latest reviewed totals, add a top-level `reviews` object beside `groups`
-in your private `targets.json` and redeploy. For example, use
-`"reviews": { "shannon": { "date": "2026-12-23", "open": 2, "resolved": 3 } }`.
-The same fields work for `strix`. Use the review date (YYYY-MM-DD) and nonnegative
-whole numbers. Keep raw reports and sensitive details out of this file. The page
-does not import reports or update these counts automatically.
+Shannon and Strix are AI agents that try real attacks. Both need Docker and access to an AI model,
+which may cost money. Some providers block security testing until they approve your account.
+
+> [!WARNING]
+> Test only apps you own or have written permission to attack, and never production. These tools can
+> create users and change or delete data. Use a throwaway copy of the app with fake data.
+
+1. Start the copy on your computer, for example on port 3000.
+2. Clone its code into a new folder. Strix can edit the folder you give it, so do not use your
+   working copy.
+
+   ```bash
+   git clone https://github.com/acme/shop-api.git /tmp/shop-api
+   ```
+
+3. Run one tool at a time. From inside Docker, your computer is `host.docker.internal`.
+
+   **Shannon** needs the code and the running app. Choose the AI model in `setup`.
+
+   ```bash
+   npx @keygraph/shannon@latest setup
+   npx @keygraph/shannon@latest start --follow \
+     -u http://host.docker.internal:3000 -r /tmp/shop-api -o ./shannon-report
+   ```
+
+   **Strix** also works with the code alone: leave out the second `--target`.
+   [Install it and choose the AI model](https://docs.strix.ai/quickstart) first. `--max-budget` is a
+   limit in US dollars, based on estimated cost.
+
+   ```bash
+   strix -n --scan-mode standard --max-budget 20 \
+     --target /tmp/shop-api --target http://host.docker.internal:3000
+   ```
+
+4. Check each finding yourself, because an AI report can be wrong. Then delete the copy and its data.
+
+To show the totals on the page, add `reviews` beside `groups` in your private `targets.json` and
+redeploy:
+
+```json
+"reviews": {
+  "shannon": { "date": "2026-12-23", "open": 2, "resolved": 3 },
+  "strix": { "date": "2026-12-23", "open": 1, "resolved": 0 }
+}
+```
+
+`date` is the day you reviewed the report. The page does not import reports or update these numbers
+by itself. Keep the reports private, because they describe how to break into your app.
 
 ## Develop
 
@@ -135,5 +186,6 @@ results. Neither needs a Cloudflare account.
 ## Licence
 
 [MIT](LICENSE). gitleaks (MIT) and osv-scanner (Apache-2.0) are downloaded, with pinned
-checksums, when the container is built. The typeface is [Archivo](public/archivo-license.txt)
+checksums, when the container is built. Shannon (AGPL-3.0) and Strix (Apache-2.0) are not included;
+you install them yourself. The typeface is [Archivo](public/archivo-license.txt)
 (SIL Open Font License).

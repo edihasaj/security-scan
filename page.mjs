@@ -1,4 +1,4 @@
-import { keyFiles, packageUpdates, standing, TOOLS } from "./model.mjs";
+import { attackTotals, keyFiles, packageUpdates, standing, TOOLS } from "./model.mjs";
 
 export const escape = value => String(value ?? "").replace(/[&<>"']/g, letter => `&#${letter.charCodeAt(0)};`);
 const count = (number, one, many = `${one}s`) => `${number} ${number === 1 ? one : many}`;
@@ -25,10 +25,11 @@ const opener = (repo, keys, style) => `<button type="button" class="${style}" da
 
 const TONES = { keys: "red", critical: "amber", high: "calm", clear: "calm", failed: "calm", waiting: "calm" };
 
-function headline(items) {
+function headline(items, flaws) {
   const files = items.reduce((sum, item) => sum + item.keys.length, 0);
   const critical = items.filter(item => item.critical).length;
   if (files) return ["red", count(files, "file"), `may hold a real key, across ${count(items.filter(item => item.keys.length).length, "repository", "repositories")}.`];
+  if (flaws) return ["amber", count(flaws, "flaw"), `from attack tests ${flaws === 1 ? "is" : "are"} still open.`];
   if (critical) return ["amber", count(critical, "repository", "repositories"), `${critical === 1 ? "has" : "have"} a critical package update waiting.`];
   const missed = items.filter(item => !item.finished).length;
   if (missed === items.length) return ["calm", "No results yet.", "Press Scan everything to start."];
@@ -64,23 +65,26 @@ function start(items, tools) {
     `${list("Then update these packages", "They have a known critical flaw.", "osv-scanner", packages.map(item => row(item, `${item.critical} critical`, item.worst.join(", "))))}</div>`;
 }
 
-const toolbox = tools => `<section class="toolbox" id="tools"><h2>Tools in use</h2><dl>${Object.entries(TOOLS).map(([name, tool]) =>
-  `<div><dt><a rel="noreferrer" target="_blank" href="${tool.link}">${name}</a> ${escape(tools[name] ?? "")}</dt><dd><b>${tool.finds}</b> ${tool.about}</dd></div>`).join("")}` +
-  "</dl><p>Both tools run in a private Cloudflare container. Running apps and cloud settings are outside the scope of these checks.</p></section>";
-
-function reviewStatus(review) {
-  if (review == null) return "No report yet";
-  const { date, open, resolved } = review;
-  const validDay = typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) &&
-    Number.isFinite(Date.parse(date)) && new Date(date).toISOString().startsWith(date);
-  if (!validDay || ![open, resolved].every(n => Number.isSafeInteger(n) && n >= 0)) return "Summary unavailable";
-  return `<b>${open} open · ${resolved} resolved</b>Reviewed <time datetime="${date}">${date}</time>`;
+// One card per tool, all built the same way: what it does, what it found, and when.
+function checks(items, tools, attacks, last) {
+  const done = items.filter(item => item.finished), where = list => `in ${count(list.length, "repository", "repositories")}`;
+  const scanned = (list, total, label, tone, checked) => done.length ? { number: total, label, tone: total ? tone : "", more: total ? where(list) : `${count(checked, "repository", "repositories")} checked`, when: `Monthly, last ${day(last)}` }
+    : { number: "–", tone: "none", label: "No results yet", when: "Monthly" };
+  const attacked = totals => !totals ? { number: "–", tone: "none", label: "No report yet", when: "Run by you" } : totals.broken ? { number: "–", tone: "none", label: "Summary unavailable", when: "Run by you" }
+    : { number: totals.open, label: "open", tone: totals.open ? "amber" : "", more: `${totals.resolved} resolved`, when: `Reviewed <time datetime="${totals.date}">${day(totals.date)}</time>` };
+  const keys = items.filter(item => item.keys.length), files = keys.reduce((sum, item) => sum + item.keys.length, 0), critical = items.filter(item => item.critical);
+  const checked = done.filter(item => !item.unchecked).length;
+  const results = { gitleaks: scanned(keys, files, `${files === 1 ? "file" : "files"} to check`, "red", done.length),
+    "osv-scanner": done.length && !checked && !critical.length
+      ? { number: "–", tone: "none", label: "No lockfiles to check", when: `Monthly, last ${day(last)}` }
+      : scanned(critical, critical.reduce((sum, item) => sum + item.critical, 0), "critical", "amber", checked),
+    Shannon: attacked(attacks.shannon), Strix: attacked(attacks.strix) };
+  return `<section class="checks" id="checks" aria-label="Results by tool"><ul>${Object.entries(TOOLS).map(([name, tool]) => {
+    const { number, label, tone = "", more = "", when } = results[name];
+    return `<li data-tool="${name}"><h2><a rel="noreferrer" target="_blank" href="${tool.link}">${name}</a>${tools[name] ? ` <small>${escape(tools[name])}</small>` : ""}</h2><p>${tool.about}</p>` +
+      `<p class="result"><b${tone ? ` class="${tone}"` : ""}>${number}</b> <span>${label}</span></p><p>${more}</p><p class="when">${when}</p></li>`;
+  }).join("")}</ul><p>Scan everything runs gitleaks and osv-scanner. You run Shannon and Strix yourself and add their totals. None of them checks cloud settings.</p></section>`;
 }
-
-const reviewsPanel = reviews => `<section class="toolbox" id="attack-tests" aria-labelledby="reviews-title" tabindex="-1">` +
-  `<h2 id="reviews-title">Attack tests</h2><p>These summaries come from external reports. Neither the monthly scan nor the Scan everything button runs these tools.</p>` +
-  `<dl><div><dt>Shannon</dt><dd>${reviewStatus(reviews?.shannon)}</dd></div>` +
-  `<div><dt>Strix</dt><dd>${reviewStatus(reviews?.strix)}</dd></div></dl></section>`;
 
 const leftOut = (removed, open) => removed.length ? `<details class="fold removed" id="removed"${open ? " open" : ""}><summary>Removed <span>${removed.length}</span></summary><p>Not scanned and not counted above.</p>` +
   `<ul class="cards">${removed.map(([repo, when]) => `<li class="card"><div><a href="${link(repo)}"><strong>${escape(short(repo))}</strong></a> <small>${escape(repo.split("/")[0])}, removed ${day(when)}</small></div>` +
@@ -90,7 +94,8 @@ export function overview(groups, { status, summaries, marks, removed = {}, revie
   const gone = Object.values(groups).flat().filter(repo => removed[repo]).map(repo => [repo, removed[repo]]).sort((a, b) => b[1].localeCompare(a[1]));
   const platforms = Object.entries(groups).map(([name, repos]) => [name, repos.filter(repo => !removed[repo])]).filter(([, repos]) => repos.length).map(([name, repos]) => [name, repos.map(repo => ({ repo, ...standing(summaries[repo], marks[repo]) }))]);
   const items = platforms.flatMap(([, list]) => list);
-  const [tone, big, rest] = headline(items);
+  const attacks = { shannon: attackTotals(reviews?.shannon), strix: attackTotals(reviews?.strix) };
+  const [tone, big, rest] = headline(items, (attacks.shannon?.open ?? 0) + (attacks.strix?.open ?? 0));
   const left = status.waiting.length + (status.running ? 1 : 0), busy = left > 0;
   const last = items.map(item => item.finished).filter(Boolean).sort().at(-1);
   const progress = busy ? `<p class="progress" role="status"><span style="--p:${Math.round(100 * (1 - left / Math.max(items.length, left)))}%"></span>Scanning ${escape(short(status.running?.repo ?? status.waiting[0]))}. ${left - 1 ? `${left - 1} more to go.` : "Last one."}</p>`
@@ -101,11 +106,11 @@ export function overview(groups, { status, summaries, marks, removed = {}, revie
   const tools = items.filter(item => item.tools?.gitleaks).sort((a, b) => b.finished.localeCompare(a.finished))[0]?.tools ?? {};
   const total = state => items.filter(item => state === "failed" ? item.error : state === "keys" ? item.keys.length : item.critical).length;
   const chip = (value, label) => `<label><input type="radio" name="show" value="${value}"${value ? "" : " checked"}><span>${label}</span></label>`;
-  return shell("Security scans", tone, `<header class="field"><div class="bar"><span>Security scans</span><a href="#attack-tests">Attack tests</a>${button("/scan", "Scan everything", { repo: "" }, "solid")}</div>` +
-    `<h1><b>${big}</b> ${rest}</h1>${progress}${skyline(platforms, Math.max(1, ...items.map(weight)))}</header><main>${gone.some(([repo]) => repo === just) ? `<div class="notice" role="status"><span><b>${escape(short(just))}</b> is removed and will not be scanned.</span>${button("/restore", "Undo", { repo: just }, "quiet", short(just))}</div>` : ""}${start(items, tools)}<noscript><style>.tools input,.tools fieldset,.drop{display:none}</style></noscript>` +
+  return shell("Security scans", tone, `<header class="field"><div class="bar"><span>Security scans</span>${button("/scan", "Scan everything", { repo: "" }, "solid")}</div>` +
+    `<h1><b>${big}</b> ${rest}</h1>${progress}${skyline(platforms, Math.max(1, ...items.map(weight)))}</header><main>${gone.some(([repo]) => repo === just) ? `<div class="notice" role="status"><span><b>${escape(short(just))}</b> is removed and will not be scanned.</span>${button("/restore", "Undo", { repo: just }, "quiet", short(just))}</div>` : ""}${checks(items, tools, attacks, last)}${start(items, tools)}<noscript><style>.tools input,.tools fieldset,.drop{display:none}</style></noscript>` +
     `<div class="tools"><h2>All repositories</h2><input type="search" id="find" placeholder="Find a repository" aria-label="Find a repository"><fieldset><legend>Show</legend>${chip("", "All")}${chip("keys", `Keys ${total("keys")}`)}` +
     `${chip("critical", `Critical ${total("critical")}`)}${total("failed") ? chip("failed", `Failed ${total("failed")}`) : ""}</fieldset></div><div id="list">${rows}<p id="none" hidden>No repository matches.</p></div>` +
-    `${leftOut(gone)}${toolbox(tools)}${reviewsPanel(reviews)}</main>${confirmRemove()}`, busy);
+    `${leftOut(gone)}</main>${confirmRemove()}`, busy);
 }
 
 // ---- One repository

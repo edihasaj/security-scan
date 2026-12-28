@@ -5,8 +5,10 @@ const SETTINGS = /(^|\/)\.(env|npmrc|netrc)|\.(ya?ml|toml|ini|conf|properties|tf
 const NOISY = new Set(["generic-api-key", "curl-auth-header", "curl-auth-user"]);
 // Everything that can find something. A finding belongs to the tool that reported it.
 export const TOOLS = {
-  gitleaks: { finds: "Keys", about: "Reads the current files and the whole Git history for keys and passwords.", link: "https://github.com/gitleaks/gitleaks" },
-  "osv-scanner": { finds: "Packages", about: "Compares lockfiles with the OSV.dev database of known flaws.", link: "https://github.com/google/osv-scanner" },
+  gitleaks: { about: "Looks for keys in your code and its history", link: "https://github.com/gitleaks/gitleaks" },
+  "osv-scanner": { about: "Looks for packages with known flaws", link: "https://github.com/google/osv-scanner" },
+  Shannon: { about: "Attacks a test copy of your running app", link: "https://github.com/KeygraphHQ/shannon" },
+  Strix: { about: "Attacks a test copy and reads its code", link: "https://github.com/usestrix/strix" },
 };
 const MOST = 2000; // Files kept per summary, far below what one stored value may hold.
 
@@ -65,6 +67,14 @@ export function summarise(report) {
     worst: [...new Set(updates.filter(item => item.level === "critical").map(item => item.package))].slice(0, 3),
     likely: pick("likely").map(item => ({ file: item.file, prints: item.prints })), less: pick("unsure", "old").map(item => item.prints),
   };
+}
+
+// The totals you typed in after reading an attack report. Anything malformed is reported as such, never shown.
+export function attackTotals(review) {
+  if (review == null) return null;
+  const { date, open, resolved } = review;
+  const real = typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().startsWith(date);
+  return real && [open, resolved].every(number => Number.isSafeInteger(number) && number >= 0) ? { date, open, resolved } : { broken: true };
 }
 
 const settled = (prints, marks) => prints.length > 0 && prints.every(print => marks[print]);

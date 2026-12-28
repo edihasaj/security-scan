@@ -330,62 +330,60 @@ test("every finding names the tool that reported it", () => {
   const found = report({ tools: { gitleaks: "8.30.1", "osv-scanner": "2.8.1" }, packages: [pack("vite")], secrets: [leak("jwt", ".env")] });
   for (const page of [overview({ Acme: [REPO] }, view({ [REPO]: found })), details(REPO, found, {}, idle)])
     assert.match(page, /Found by <a[^>]*>gitleaks<\/a> 8\.30\.1/);
-  assert.match(overview({ Acme: [REPO] }, view({ [REPO]: found })), /Tools in use.*gitleaks<\/a> 8\.30\.1.*osv-scanner<\/a> 2\.8\.1/s);
+  assert.match(overview({ Acme: [REPO] }, view({ [REPO]: found })), /id="checks".*gitleaks<\/a> <small>8\.30\.1.*osv-scanner<\/a> <small>2\.8\.1/s);
   assert.match(details(REPO, found, {}, idle), /<span class="rule">jwt<\/span>.*osv-scanner<\/a> 2\.8\.1.*<span class="rule">GHSA-1<\/span>/s);
   assert.match(details(REPO, report({ secrets: [leak("jwt", ".env")] }), {}, idle), /Found by <a[^>]*>gitleaks<\/a><\/span>/, "an older report without versions");
 });
 
-const attackTests = page => {
-  const section = page.match(/<section[^>]*\bid="attack-tests"[^>]*>[\s\S]*?<\/section>/);
-  assert.ok(section, "overview has an attack-tests section");
-  return section[0];
-};
+// The text of each tool's card, keyed by tool.
+const cards = page => Object.fromEntries([...page.matchAll(/<li data-tool="([^"]+)">([\s\S]*?)<\/li>/g)].map(([, tool, card]) => [tool, card]));
+const plain = card => card.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+const ATTACK = { date: "2026-12-23", open: 2, resolved: 3 };
 
-test("the overview shows a read-only external remediation summary for attack tests", () => {
-  const page = overview({ Acme: [REPO] }, { ...view({ [REPO]: report() }), reviews: { shannon: { date: "2026-12-23", open: 2, resolved: 3 } } });
-  const section = attackTests(page);
-  assert.match(section, /<h2[^>]*>Attack tests<\/h2>/);
-  assert.match(section, /Shannon[\s\S]*?2 open[\s\S]*?3 resolved[\s\S]*?2026-12-23/);
-  assert.match(section, /Strix[\s\S]*?No report yet/);
-  assert.doesNotMatch(section, /<form\b|<button\b|<input\b/i, "no launch controls in the attack-tests section");
+test("all four tools share one panel above the results, each with the same parts", () => {
+  const found = report({ packages: [{ ...pack("vite"), level: "critical" }], secrets: [leak("jwt", ".env")] });
+  const page = overview({ Acme: [REPO] }, { ...view({ [REPO]: found }), reviews: { shannon: ATTACK } }), all = cards(page);
+  assert.deepEqual(Object.keys(all), ["gitleaks", "osv-scanner", "Shannon", "Strix"]);
+  assert.ok(page.indexOf('id="checks"') < page.indexOf('class="start"'), "the panel comes first");
+  const parts = card => [...card.matchAll(/<(h2|p)\b/g)].map(([, tag]) => tag).join(" ");
+  for (const card of Object.values(all)) assert.equal(parts(card), "h2 p p p p", "aligned rows need the same parts");
+  assert.match(plain(all.gitleaks), /1 file to check in 1 repository Monthly, last /);
+  assert.match(plain(all["osv-scanner"]), /1 critical in 1 repository Monthly, last /);
+  assert.match(plain(all.Shannon), /2 open 3 resolved Reviewed 23 Dec$/);
+  assert.match(all.Shannon, /<time datetime="2026-12-23">/);
+  assert.match(plain(all.Strix), /No report yet Run by you$/);
+  assert.doesNotMatch(page.match(/<section class="checks"[\s\S]*?<\/section>/)[0], /<form\b|<button\b|<input\b/i, "the panel starts nothing");
 });
 
-test("attack tests show no report for both sources when no reviews are given", () => {
-  for (const data of [view({ [REPO]: report() }), { ...view({ [REPO]: report() }), reviews: {} }]) {
-    const section = attackTests(overview({ Acme: [REPO] }, data));
-    assert.match(section, /<h2[^>]*>Attack tests<\/h2>/);
-    assert.match(section, /Shannon[\s\S]*?No report yet/);
-    assert.match(section, /Strix[\s\S]*?No report yet/);
-    assert.equal(section.match(/No report yet/g).length, 2);
-    assert.doesNotMatch(section, /\d+ open|\d+ resolved/);
-    assert.doesNotMatch(section, /<form\b|<button\b|<input\b/i, "no launch controls in the attack-tests section");
+test("a tool without results says so instead of showing a zero", () => {
+  for (const data of [view({}), { ...view({}), reviews: {} }]) {
+    const all = cards(overview({ Acme: [REPO] }, data));
+    for (const tool of ["gitleaks", "osv-scanner"]) assert.match(plain(all[tool]), /– No results yet Monthly$/);
+    for (const tool of ["Shannon", "Strix"]) assert.match(plain(all[tool]), /– No report yet Run by you$/);
   }
+  const clean = cards(overview({ Acme: [REPO, "acme/two"] }, view({ [REPO]: report({ scanned_packages: 0 }) })));
+  assert.match(plain(clean.gitleaks), /0 files to check 1 repository checked/);
+  assert.match(plain(clean["osv-scanner"]), /– No lockfiles to check/, "no lockfile means not checked");
 });
 
-test("attack tests reject invalid dates and counts without showing injected content", () => {
+test("open attack findings keep the page from saying nothing is urgent", () => {
+  const page = (reviews, saved = report()) => overview({ Acme: [REPO] }, { ...view({ [REPO]: saved }), reviews });
+  assert.match(page({}), /data-tone="calm".*Nothing urgent/s);
+  assert.match(page({ shannon: ATTACK, strix: { ...ATTACK, open: 1 } }), /data-tone="amber".*3 flaws<\/b> from attack tests are still open/s);
+  assert.match(page({ shannon: { ...ATTACK, open: 0 } }), /Nothing urgent/);
+  assert.match(page({ shannon: ATTACK }, report({ secrets: [leak("jwt", ".env")] })), /data-tone="red".*may hold a real key/s, "a possible key still comes first");
+});
+
+test("invalid attack totals are reported, never shown", () => {
   const injected = "<script>alert(1)</script>";
-  const invalid = [
-    { date: injected, open: 2, resolved: 3 },
-    { date: "2026-02-30", open: 2, resolved: 3 },
-    { date: "2023-13-01", open: 2, resolved: 3 },
-    { date: 20261223, open: 2, resolved: 3 },
-    { date: "2026-12-23", open: injected, resolved: 3 },
-    { date: "2026-12-23", open: 2, resolved: "<img src=x onerror=alert(1)>" },
-    { date: "2026-12-23", open: 2.5, resolved: 3 },
-    { date: "2026-12-23", open: -1, resolved: 3 },
-    { date: "2026-12-23", open: "2", resolved: "3" },
-    { date: "2026-12-23", open: Number.NaN, resolved: 3 },
-  ];
-  for (const shannon of invalid) {
-    const page = overview({ Acme: [REPO] }, { ...view({ [REPO]: report() }), reviews: { shannon, strix: { date: "2026-12-23", open: 1, resolved: 1 } } });
-    const section = attackTests(page);
-    const shannonEntry = section.match(/<dt>Shannon<\/dt><dd>([\s\S]*?)<\/dd>/);
-    const strixEntry = section.match(/<dt>Strix<\/dt><dd>([\s\S]*?)<\/dd>/);
-    assert.ok(shannonEntry, `Shannon entry is present: ${JSON.stringify(shannon)}`);
-    assert.ok(strixEntry, `Strix entry is present: ${JSON.stringify(shannon)}`);
-    assert.equal(shannonEntry[1], "Summary unavailable", JSON.stringify(shannon));
-    assert.doesNotMatch(section, /<script|alert\(1\)|<img|onerror=/i, JSON.stringify(shannon));
-    assert.match(strixEntry[1], /1 open[\s\S]*?1 resolved/, JSON.stringify(shannon));
+  const invalid = [{ date: injected }, { date: "2026-02-30" }, { date: "2023-13-01" }, { date: 20261223 }, { open: injected }, { resolved: "<img src=x onerror=alert(1)>" },
+    { open: 2.5 }, { open: -1 }, { open: "2", resolved: "3" }, { open: Number.NaN }];
+  for (const wrong of invalid) {
+    const page = overview({ Acme: [REPO] }, { ...view({ [REPO]: report() }), reviews: { shannon: { ...ATTACK, ...wrong }, strix: { ...ATTACK, open: 0 } } }), all = cards(page);
+    assert.match(plain(all.Shannon), /– Summary unavailable Run by you$/, JSON.stringify(wrong));
+    assert.match(plain(all.Strix), /0 open 3 resolved/, JSON.stringify(wrong));
+    assert.doesNotMatch(page, /alert\(1\)|<img|onerror=/i, JSON.stringify(wrong));
+    assert.match(page, /Nothing urgent/, "a broken total does not count");
   }
 });
 

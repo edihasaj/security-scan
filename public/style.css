@@ -26,7 +26,16 @@ button:hover{opacity:.86}button:active{transform:scale(.97)}button.quiet{backgro
 .skyline>div:nth-child(n+4){animation-delay:.14s!important}@keyframes rise{from{clip-path:inset(100% 0 0)}to{clip-path:inset(0)}}}
 
 main{max-width:1160px;margin:auto;padding:0 20px 72px}h2{font-size:1.4rem;font-weight:750;letter-spacing:-.01em;line-height:1.2}main section>p,.fold>p{color:var(--soft);margin-top:6px;max-width:68ch}main p.ok{color:var(--ok)}
-.start{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));gap:44px 56px;margin-top:44px}.start ol{margin-top:14px;border-top:2px solid var(--ink)}
+/* One card per tool. Shared rows keep the four results on one line, however the text above them wraps. */
+main>.checks{margin-top:28px}.checks ul{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--line);border-radius:12px;overflow:hidden}
+.checks li{display:grid;grid-row:span 5;grid-template-rows:subgrid;row-gap:0;padding:18px;background:var(--card)}.checks h2{font-size:1.1rem}.checks h2 a{text-decoration:none}.checks h2 a:hover{text-decoration:underline}.checks h2 small{font-size:.85rem;font-weight:400;color:var(--soft)}
+.checks li p{color:var(--soft);font-size:.95rem;line-height:1.35}.checks li p:nth-of-type(1){margin-top:4px}.checks .result{color:var(--ink);margin-top:18px;display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px;font-weight:600}
+.checks .result b{font-size:2.5rem;line-height:1.1;font-weight:800;font-stretch:118%;letter-spacing:-.02em}.checks .none{color:var(--soft);font-weight:400;font-stretch:100%}.checks .when{margin-top:14px;font-size:.88rem}.checks>p{font-size:.9rem;margin-top:10px;max-width:none}
+.start{display:grid;gap:44px 56px;margin-top:44px}.start section{min-width:0}
+@media(min-width:900px){.start{grid:repeat(4,auto)/auto-flow minmax(0,1fr);row-gap:0}.start section{display:grid;grid-row:span 4;grid-template-rows:subgrid}}
+@media(max-width:900px){.checks ul{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:480px){.checks li{padding:14px}.checks .result b{font-size:2rem}}
+.start ol{margin-top:14px;border-top:2px solid var(--ink)}
 .start ol a{display:grid;grid-template-columns:1fr auto;gap:0 16px;padding:12px 0;border-bottom:1px solid var(--line);text-decoration:none}.start ol strong{font-size:1.1rem;font-weight:650;overflow-wrap:anywhere}.start ol span{font-weight:600}
 .start ol small{grid-column:1/-1;color:var(--soft);font-size:.9rem;font-stretch:85%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}a:hover strong{text-decoration:underline}
 .tools{display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px;margin-top:64px;padding:12px 0;position:sticky;top:0;background:var(--page);z-index:1}.tools h2{margin-right:auto}
@@ -39,11 +48,7 @@ fieldset input:checked+span{background:var(--ink);color:var(--page)}fieldset inp
 .platform a{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr) 72px;gap:4px 20px;align-items:baseline;padding:11px 18px;text-decoration:none}.platform a:hover{background:color-mix(in srgb,var(--line) 40%,transparent)}
 .platform strong{font-weight:600;overflow-wrap:anywhere}.platform a>span{display:flex;flex-wrap:wrap;gap:2px 0;align-items:center;font-size:.95rem}.platform b{font-weight:650}.platform i{width:3px;height:3px;border-radius:50%;background:var(--soft);margin:0 9px}
 time{color:var(--soft);font-size:.9rem;text-align:right}#none{padding:32px 0;color:var(--soft)}.by{display:block;color:var(--soft);font-size:.9rem;margin-top:4px}.by a{font-weight:600;color:var(--ink)}.rule{font-stretch:80%;color:var(--soft);font-size:.88rem;margin-right:6px}
-.toolbox{margin-top:64px!important;border-top:2px solid var(--ink);padding-top:20px}.toolbox dl{margin:16px 0 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:24px 40px}.toolbox dt{font-size:1.1rem;font-weight:650}.toolbox dt a{font-weight:700}
-.toolbox dd{margin:4px 0 0;color:var(--soft)}.toolbox dd b{color:var(--ink);font-weight:600;display:block}[hidden]{display:none!important}
-.bar a[href="#attack-tests"]{margin-left:auto;font-size:.95rem}.bar:has(a[href="#attack-tests"]){flex-wrap:wrap}
-@media(max-width:480px){.bar a[href="#attack-tests"]{order:1;width:100%;margin:0}}
-
+[hidden]{display:none!important}
 main>section{margin-top:44px}.cards,.packages{margin-top:16px;background:var(--card);border-radius:12px;overflow:hidden}.cards li+.card,.packages>li+li{border-top:1px solid var(--line)}
 .card{display:flex;justify-content:space-between;align-items:center;gap:14px 28px;padding:14px 18px}.card>div:first-child{min-width:0}.card code{font-weight:600;font-size:1.05rem}
 .spots{font-size:.93rem;color:var(--soft);margin-top:2px}.spots a{white-space:nowrap}.spots b{font-weight:550;color:var(--ink);margin-right:4px}.actions{display:flex;gap:8px;flex:none;align-items:center}

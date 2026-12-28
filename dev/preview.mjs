@@ -24,7 +24,7 @@ let status = { waiting: [], running: null };
 const storage = { get: async key => data.get(key), put: async (key, value) => { for (const [name, item] of typeof key === "object" ? Object.entries(key) : [[key, value]]) data.set(name, item); }, delete: async key => data.delete(key),
   list: async ({ prefix }) => new Map([...data].filter(([key]) => key.startsWith(prefix))) };
 const desk = new Desk(storage, { get: async repo => reports[repo] ?? null }), list = new Queue(storage);
-const queue = { overview: async repos => ({ ...await desk.overview(repos), status, removed: await list.removed() }), repository: async repo => ({ ...await desk.repository(repo), status, removed: (await list.removed())[repo] ?? null }), remove: repo => list.remove(repo), restore: repo => list.restore(repo), mark: (...answer) => desk.mark(...answer),
+const queue = { overview: async repos => ({ ...await desk.overview(repos), status, removed: await list.removed(), reviews: { shannon: { date: "2026-12-23", open: 2, resolved: 3 } } }), repository: async repo => ({ ...await desk.repository(repo), status, removed: (await list.removed())[repo] ?? null }), remove: repo => list.remove(repo), restore: repo => list.restore(repo), mark: (...answer) => desk.mark(...answer),
   add: async ([repo, ...waiting]) => { status = { running: { repo }, waiting }; setTimeout(() => { status = { waiting: [], running: null }; }, 20_000); } };
 const ASSETS = { fetch: async request => {
   const { pathname } = new URL(request.url);

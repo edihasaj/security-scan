@@ -22,16 +22,19 @@ Shannon and Strix are separate programs that you install and run yourself. See
 
 ## What you see
 
-- **The colour is the status:** red when a file may hold a real key, amber when a package has a
-  critical flaw, green when nothing is urgent. Each bar is one repository.
+- **All four tools, side by side.** Each has one card with what it found and when. Until a tool has
+  results, its card says so. If no repository has a lockfile to check, the package card shows a
+  dash. Shannon and Strix show the date you reviewed each report.
+- **The colour is the status:** red when a file may hold a real key, amber when a flaw from an
+  attack test is still open or a package has a critical flaw, green when nothing is urgent. Each bar
+  is one repository.
 - **Keys that look real come first.** Tests, documentation and ordinary code are listed separately.
   The order is a guess from the file and the type of key.
 - **Packages become updates.** Instead of a list of advisories, you get the next release that none of
   the known flaws affect.
 - **Every finding names its tool.** You see which scanner reported it, its version and its rule.
-- **Attack tests** links to read-only summaries of external Shannon and Strix reports.
-  Until you add a summary, the page says “No report yet”. These counts stay separate
-  from the repository totals and never start a test.
+- **Attack totals are typed in by you.** The Shannon and Strix cards show the numbers you add after
+  reading a report. They stay separate from the repository totals, and the page never starts a test.
 - **Your answers stick.** Mark a key as replaced or not real and it is settled everywhere it was
   copied. A different key always shows up again, even in the same file and line.
 - **Remove what you do not need.** A removed repository leaves the page and every scan. Its results

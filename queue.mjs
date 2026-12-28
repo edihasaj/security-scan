@@ -7,6 +7,7 @@ const MAX_ERRORS = 5;
 export const PAUSE_MS = 90_000; // A container that is being replaced or moved needs a moment.
 const STARTS = 5;
 const SAFETY_MS = 5 * 60_000;
+const REMOVED = "removed:"; // Followed by a repository, holds when you removed it.
 
 export const slug = repo => repo.replace("/", "__");
 const fingerprints = (report, exact) => new Set([
@@ -21,9 +22,18 @@ export class Queue {
   async status() {
     return { waiting: await this.storage.get("waiting") ?? [], running: await this.storage.get("running") ?? null };
   }
+  async removed() {
+    return Object.fromEntries([...await this.storage.list({ prefix: REMOVED })].map(([key, value]) => [key.slice(REMOVED.length), value]));
+  }
+  // Skips the repository from now on. A scan that is already running may finish. Reports and answers stay.
+  async remove(repo) {
+    const { waiting } = await this.status();
+    await this.storage.put({ [REMOVED + repo]: new Date(this.clock()).toISOString(), waiting: waiting.filter(name => name !== repo) });
+  }
+  async restore(repo) { await this.storage.delete(REMOVED + repo); }
   async add(repos) {
     const { waiting, running } = await this.status();
-    const known = new Set([...waiting, running?.repo]);
+    const known = new Set([...waiting, running?.repo, ...Object.keys(await this.removed())]);
     const added = repos.filter(repo => !known.has(repo));
     if (added.length) await this.storage.put("waiting", [...waiting, ...added]);
     // Also revives a queue whose alarm was lost after repeated platform errors.

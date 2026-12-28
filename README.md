@@ -23,6 +23,8 @@ isolation around them. It uses no AI.
 - **Every finding names its tool.** You see which scanner reported it, its version and its rule.
 - **Your answers stick.** Mark a key as replaced or not real and it is settled everywhere it was
   copied. A different key always shows up again, even in the same file and line.
+- **Remove what you do not need.** A removed repository leaves the page and every scan. Its results
+  and your answers stay, and **Removed** at the bottom of the page restores it.
 
 ## How it works
 

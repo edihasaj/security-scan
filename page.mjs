@@ -14,6 +14,13 @@ const button = (action, label, fields, style = "", about = "") => `<form method=
 
 const by = (tool, tools = {}) => `<span class="by">Found by <a rel="noreferrer" target="_blank" href="${TOOLS[tool].link}">${tool}</a>${tools?.[tool] ? ` ${escape(tools[tool])}` : ""}</span>`;
 
+// One confirm box per page. On the overview, app.js fills in the repository you picked.
+const confirmRemove = (repo = "", keys = 0) => `<dialog id="remove" aria-labelledby="remove-title"><form method="post" action="/remove"><input type="hidden" name="repo" value="${escape(repo)}">` +
+  `<h2 id="remove-title">Remove <span>${escape(repo && short(repo))}</span>?</h2><p>It leaves this page and is skipped by every scan. Nothing changes on GitHub. Its results and your answers are kept, so you can restore it later.</p>` +
+  `<p class="alert"${keys ? "" : " hidden"}><b>It still has <span>${count(keys, "file")}</span> that may hold a real key.</b> Removing it here does not make a key safe.</p>` +
+  `<div class="actions"><button type="button" class="quiet" data-close autofocus>Cancel</button><button class="danger">Remove</button></div></form></dialog>`;
+const opener = (repo, keys, style) => `<button type="button" class="${style}" data-remove="${escape(repo)}" data-keys="${keys}" aria-haspopup="dialog" aria-label="Remove ${escape(short(repo))}">Remove</button>`;
+
 // ---- Overview
 
 const TONES = { keys: "red", critical: "amber", high: "calm", clear: "calm", failed: "calm", waiting: "calm" };
@@ -62,8 +69,13 @@ const toolbox = tools => `<section class="toolbox" id="tools"><h2>Tools in use</
   `<div class="off"><dt>No attack tool</dt><dd><b>Running apps</b> Nothing here attacks a live app or checks cloud settings, so a clean result does not prove that an app is safe.</dd></div></dl>` +
   "<p>Both tools are open source and run in a private container on Cloudflare. Neither uses AI.</p></section>";
 
-export function overview(groups, { status, summaries, marks }) {
-  const platforms = Object.entries(groups).map(([name, repos]) => [name, repos.map(repo => ({ repo, ...standing(summaries[repo], marks[repo]) }))]);
+const leftOut = (removed, open) => removed.length ? `<details class="fold removed" id="removed"${open ? " open" : ""}><summary>Removed <span>${removed.length}</span></summary><p>Not scanned and not counted above.</p>` +
+  `<ul class="cards">${removed.map(([repo, when]) => `<li class="card"><div><a href="${link(repo)}"><strong>${escape(short(repo))}</strong></a> <small>${escape(repo.split("/")[0])}, removed ${day(when)}</small></div>` +
+  `<div class="actions">${button("/restore", "Restore", { repo }, "quiet", short(repo))}</div></li>`).join("")}</ul></details>` : "";
+
+export function overview(groups, { status, summaries, marks, removed = {} }, just) {
+  const gone = Object.values(groups).flat().filter(repo => removed[repo]).map(repo => [repo, removed[repo]]).sort((a, b) => b[1].localeCompare(a[1]));
+  const platforms = Object.entries(groups).map(([name, repos]) => [name, repos.filter(repo => !removed[repo])]).filter(([, repos]) => repos.length).map(([name, repos]) => [name, repos.map(repo => ({ repo, ...standing(summaries[repo], marks[repo]) }))]);
   const items = platforms.flatMap(([, list]) => list);
   const [tone, big, rest] = headline(items);
   const left = status.waiting.length + (status.running ? 1 : 0), busy = left > 0;
@@ -72,15 +84,15 @@ export function overview(groups, { status, summaries, marks }) {
     : `<p>${last ? `Last scanned ${day(last)}. ` : ""}Runs by itself on the 1st of each month.</p>`;
   const rows = platforms.map(([name, list]) => `<section class="platform"><h3>${escape(name)} <span>${list.length}</span></h3><ul>${list.map(item =>
     `<li data-name="${escape(`${item.repo} ${name}`.toLowerCase())}" data-state="${[item.keys.length && "keys", item.critical && "critical", item.error && "failed"].filter(Boolean).join(" ")}">` +
-    `<a href="${link(item.repo)}"><strong>${escape(short(item.repo))}</strong><span>${reason(item)}</span><time>${status.running?.repo === item.repo ? "scanning" : status.waiting.includes(item.repo) ? "queued" : day(item.finished)}</time></a></li>`).join("")}</ul></section>`).join("");
+    `<a href="${link(item.repo)}"><strong>${escape(short(item.repo))}</strong><span>${reason(item)}</span><time>${status.running?.repo === item.repo ? "scanning" : status.waiting.includes(item.repo) ? "queued" : day(item.finished)}</time></a>${opener(item.repo, item.keys.length, "drop")}</li>`).join("")}</ul></section>`).join("");
   const tools = items.filter(item => item.tools?.gitleaks).sort((a, b) => b.finished.localeCompare(a.finished))[0]?.tools ?? {};
   const total = state => items.filter(item => state === "failed" ? item.error : state === "keys" ? item.keys.length : item.critical).length;
   const chip = (value, label) => `<label><input type="radio" name="show" value="${value}"${value ? "" : " checked"}><span>${label}</span></label>`;
   return shell("Security scans", tone, `<header class="field"><div class="bar"><span>Security scans</span>${button("/scan", "Scan everything", { repo: "" }, "solid")}</div>` +
-    `<h1><b>${big}</b> ${rest}</h1>${progress}${skyline(platforms, Math.max(1, ...items.map(weight)))}</header><main>${start(items, tools)}<noscript><style>.tools input,.tools fieldset{display:none}</style></noscript>` +
+    `<h1><b>${big}</b> ${rest}</h1>${progress}${skyline(platforms, Math.max(1, ...items.map(weight)))}</header><main>${gone.some(([repo]) => repo === just) ? `<div class="notice" role="status"><span><b>${escape(short(just))}</b> is removed and will not be scanned.</span>${button("/restore", "Undo", { repo: just }, "quiet", short(just))}</div>` : ""}${start(items, tools)}<noscript><style>.tools input,.tools fieldset,.drop{display:none}</style></noscript>` +
     `<div class="tools"><h2>All repositories</h2><input type="search" id="find" placeholder="Find a repository" aria-label="Find a repository"><fieldset><legend>Show</legend>${chip("", "All")}${chip("keys", `Keys ${total("keys")}`)}` +
     `${chip("critical", `Critical ${total("critical")}`)}${total("failed") ? chip("failed", `Failed ${total("failed")}`) : ""}</fieldset></div><div id="list">${rows}<p id="none" hidden>No repository matches.</p></div>` +
-    `${toolbox(tools)}</main>`, busy);
+    `${leftOut(gone)}${toolbox(tools)}</main>${confirmRemove()}`, busy);
 }
 
 // ---- One repository
@@ -109,12 +121,15 @@ function packageCard(item) {
     `<b class="${escape(item.level)}">${escape(item.level)}</b><small>${count(item.advisories.length, "flaw")}</small></summary><ul>${flaws}</ul><p>In ${item.files.map(file => `<code>${escape(file)}</code>`).join(", ")}</p></details></li>`;
 }
 
-export function details(repo, report, marks, status) {
+export function details(repo, report, marks, status, removed = null) {
   const queued = status.running?.repo === repo ? "Scanning now" : status.waiting.includes(repo) ? "Waiting to be scanned" : "";
-  const top = (tone, big, rest) => `<header class="field small"><div class="bar"><a href="/">All repositories</a>${queued ? `<span role="status">${queued}</span>` : button("/scan", "Scan again", { repo, back: "1" }, "solid")}</div>` +
+  const controls = keys => removed ? button("/restore", "Restore", { repo, back: "1" }, "solid")
+    : `<div class="actions">${opener(repo, keys, "outline")}${queued ? `<span role="status">${queued}</span>` : button("/scan", "Scan again", { repo, back: "1" }, "solid")}</div>`;
+  const top = (big, rest, keys = 0) => `<header class="field small"><div class="bar"><a href="/">All repositories</a>${controls(keys)}</div>` +
     `<h1><b>${escape(short(repo))}</b> ${big}</h1><p>${rest}</p></header>`;
-  const failed = report?.error ? `<p class="alert"><b>The last scan failed.</b> ${escape(report.error)}${report.packages ? " The results below are older." : ""}</p>` : "";
-  if (!report?.packages) return shell(repo, "calm", `${top("calm", "has no results yet.", "")}<main>${failed}</main>`, Boolean(queued));
+  const away = removed ? `<p class="alert"><b>You removed this repository on ${day(removed)}.</b> It is not scanned any more, so these results can be out of date.</p>` : "";
+  const failed = away + (report?.error ? `<p class="alert"><b>The last scan failed.</b> ${escape(report.error)}${report.packages ? " The results below are older." : ""}</p>` : "");
+  if (!report?.packages) return shell(repo, "calm", `${top("has no results yet.", "")}<main>${failed}</main>${removed ? "" : confirmRemove(repo)}`, Boolean(queued));
 
   const files = keyFiles(report, marks), updates = packageUpdates(report);
   const pick = group => files.filter(item => item.group === group && !item.state);
@@ -128,11 +143,11 @@ export function details(repo, report, marks, status) {
   const partly = report.unresolved?.length ? `<p class="alert">Indirect packages could not be looked up for ${report.unresolved.map(file => `<code>${escape(file)}</code>`).join(", ")}. ` +
     "Some may be missing, and version ranges are judged by the oldest allowed one. A lockfile fixes this.</p>" : "";
   const big = likely.length ? `has ${count(likely.length, "file")} to check.` : critical.length ? `needs ${count(critical.length, "critical update")}.` : "has nothing urgent.";
-  return shell(repo, tone, `${top(tone, big, `<a rel="noreferrer" target="_blank" href="https://github.com/${escape(repo)}">${escape(repo)}</a> at ${escape(report.commit)}, scanned ${day(report.finished)}`)}<main>${failed}` +
+  return shell(repo, tone, `${top(big, `<a rel="noreferrer" target="_blank" href="https://github.com/${escape(repo)}">${escape(repo)}</a> at ${escape(report.commit)}, scanned ${day(report.finished)}`, likely.length)}<main>${failed}` +
     `<section><h2>Keys</h2>${by("gitleaks", report.tools)}${likely.length ? `<p>These look most like real keys. That is a guess from the file and the type, so open each one. Values are never stored here.</p>${cards(likely)}`
       : `<p class="ok">${done.length ? "You have dealt with every file that looked like a real key." : "Nothing looks like a real key."}</p>`}` +
     fold("unsure", "Probably fine", "Text that looks random but sits in ordinary code.", unsure) + fold("sample", "Tests and documentation", "Usually made-up values.", sample) +
     fold("old", "In old history or another branch", "Not in the current code. A real key here still works until you replace it.", old) + fold("done", "Dealt with", "Your answer counts for exactly these keys, wherever they were copied. Any other key shows up again.", done) +
-    `</section><section><h2>Packages</h2>${by("osv-scanner", report.tools)}${partly}${packages}</section></main>`, Boolean(queued));
+    `</section><section><h2>Packages</h2>${by("osv-scanner", report.tools)}${partly}${packages}</section></main>${removed ? "" : confirmRemove(repo, likely.length)}`, Boolean(queued));
 }
 export const message = (title, text) => shell(title, "calm", `<header class="field small"><div class="bar"><a href="/">All repositories</a></div><h1><b>${escape(title)}</b></h1><p>${escape(text)}</p></header>`);

@@ -21,6 +21,7 @@ function world(saved = {}) {
   const storage = {
     alarm: null, getAlarm: async () => storage.alarm, deleteAlarm: async () => { storage.alarm = null; }, get: async key => data.get(key), delete: async key => data.delete(key), setAlarm: async at => { storage.alarm = at; },
     put: async (key, value) => { for (const [name, item] of typeof key === "object" ? Object.entries(key) : [[key, value]]) data.set(name, item); },
+    list: async ({ prefix }) => new Map([...data].filter(([key]) => key.startsWith(prefix))),
   };
   const scanner = { job: { state: "idle" }, refuse: false,
     start: async repo => { log.push(`start ${repo}`); if (scanner.refuse) throw Error("no"); scanner.job = { state: "running", repo }; },
@@ -187,6 +188,50 @@ test("a scan goes ahead once the container can start again", async () => {
   w.scanner.job = { state: "done", repo: REPO, report: report() };
   await w.queue.tick();
   assert.deepEqual([w.saved[REPO].commit, w.saved[REPO].error], ["abc", undefined]);
+});
+
+test("a removed repository is skipped until it is restored, and keeps its results", async () => {
+  const w = world({ [REPO]: report() });
+  await w.queue.add([REPO, "acme/two"]);
+  await w.queue.remove("acme/two");
+  assert.deepEqual((await w.queue.status()).waiting, [REPO]);
+  await w.queue.add([REPO, "acme/two"]);
+  assert.deepEqual((await w.queue.status()).waiting, [REPO]);
+  assert.deepEqual(Object.keys(await w.queue.removed()), ["acme/two"]);
+  await w.queue.restore("acme/two");
+  await w.queue.add(["acme/two"]);
+  assert.deepEqual((await w.queue.status()).waiting, [REPO, "acme/two"]);
+  assert.ok(w.saved[REPO]);
+});
+
+test("a removed repository leaves the counts and is listed for restoring", () => {
+  const groups = { Main: [REPO], Other: ["acme/two"] }, data = view({ [REPO]: report({ secrets: [leak("private-key", "a.pem")] }), "acme/two": report() });
+  const before = overview(groups, data), after = overview(groups, { ...data, removed: { [REPO]: "2026-12-28T10:00:00Z" } }, REPO);
+  assert.match(before, /may hold a real key, across/);
+  assert.match(before, /data-remove="acme\/app" data-keys="1"/);
+  assert.match(after, /Nothing urgent/);
+  assert.doesNotMatch(after, /<h3>Main/);
+  assert.match(after, /action="\/restore"/);
+  assert.match(after, /is removed and will not be scanned/);
+  assert.doesNotMatch(overview(groups, data, "<script>"), /class="notice"/);
+  const page = details(REPO, report(), {}, idle, "2026-12-28T10:00:00Z");
+  assert.match(page, /You removed this repository on 28 Dec/);
+  assert.doesNotMatch(page, /Scan again|action="\/remove"/);
+});
+
+test("removing and restoring need this site and a listed repository", async () => {
+  const calls = [], queue = { remove: async repo => { calls.push(["remove", repo]); }, restore: async repo => { calls.push(["restore", repo]); } };
+  const post = (path, fields, origin = ORIGIN) => handle(new Request(ORIGIN + path, { method: "POST", body: new URLSearchParams(fields), headers: { Origin: origin } }), { CF_ACCESS_ORIGIN: ORIGIN }, { Acme: [REPO] }, queue, async () => true);
+  for (const path of ["/remove", "/restore"]) {
+    assert.equal((await post(path, { repo: REPO }, "https://other.example")).status, 400);
+    assert.equal((await post(path, { repo: "acme/other" })).status, 400);
+    assert.equal((await post(path, { repo: "" })).status, 400);
+  }
+  assert.deepEqual(calls, []);
+  assert.equal((await post("/remove", { repo: REPO })).headers.get("Location"), "/?removed=acme%2Fapp");
+  assert.equal((await post("/restore", { repo: REPO })).headers.get("Location"), "/");
+  assert.equal((await post("/restore", { repo: REPO, back: "1" })).headers.get("Location"), "/r/acme%2Fapp");
+  assert.deepEqual(calls, [["remove", REPO], ["restore", REPO], ["restore", REPO]]);
 });
 
 test("GitHub access is limited to reading listed repositories", async () => {

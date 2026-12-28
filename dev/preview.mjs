@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import http from "node:http";
 import { handle } from "../app.mjs";
 import { Desk } from "../desk.mjs";
+import { Queue } from "../queue.mjs";
 
 const ORIGIN = "http://127.0.0.1:8932", TYPES = { css: "text/css", js: "text/javascript", svg: "image/svg+xml", woff2: "font/woff2" };
 const NAMES = { Shop: "shop-web shop-api checkout stock-sync", Mobile: "app-android app-ios push-service", "Internal tools": "admin deploy-scripts reports staff-login mail-worker backup-jobs",
@@ -20,9 +21,10 @@ const reports = Object.fromEntries(Object.values(groups).flat().map((repo, index
 
 const data = new Map();
 let status = { waiting: [], running: null };
-const desk = new Desk({ get: async key => data.get(key), put: async (key, value) => { data.set(key, value); }, delete: async key => data.delete(key),
-  list: async ({ prefix }) => new Map([...data].filter(([key]) => key.startsWith(prefix))) }, { get: async repo => reports[repo] ?? null });
-const queue = { overview: async repos => ({ ...await desk.overview(repos), status }), repository: async repo => ({ ...await desk.repository(repo), status }), mark: (...answer) => desk.mark(...answer),
+const storage = { get: async key => data.get(key), put: async (key, value) => { for (const [name, item] of typeof key === "object" ? Object.entries(key) : [[key, value]]) data.set(name, item); }, delete: async key => data.delete(key),
+  list: async ({ prefix }) => new Map([...data].filter(([key]) => key.startsWith(prefix))) };
+const desk = new Desk(storage, { get: async repo => reports[repo] ?? null }), list = new Queue(storage);
+const queue = { overview: async repos => ({ ...await desk.overview(repos), status, removed: await list.removed() }), repository: async repo => ({ ...await desk.repository(repo), status, removed: (await list.removed())[repo] ?? null }), remove: repo => list.remove(repo), restore: repo => list.restore(repo), mark: (...answer) => desk.mark(...answer),
   add: async ([repo, ...waiting]) => { status = { running: { repo }, waiting }; setTimeout(() => { status = { waiting: [], running: null }; }, 20_000); } };
 const ASSETS = { fetch: async request => {
   const { pathname } = new URL(request.url);

@@ -22,6 +22,9 @@ let shown = "";
 async function swap(response, active = document.activeElement) {
   if (!response.headers.get("Content-Type")?.startsWith("text/html") || new URL(response.url).origin !== location.origin) return location.reload();
   const next = new DOMParser().parseFromString(await response.text(), "text/html");
+  // A parsed copy treats this as normal content, which would hide everything that needs this file.
+  for (const fallback of next.querySelectorAll("noscript")) fallback.remove();
+  if (new URL(response.url).pathname !== location.pathname) return location.assign(response.url);
   if (!response.ok) return tell(next.querySelector("h1").textContent, next.querySelector(".field > p").textContent);
   if (next.body.innerHTML === shown) return;
   shown = next.body.innerHTML;
@@ -37,7 +40,7 @@ async function swap(response, active = document.activeElement) {
   const chosen = show && find(`[name=show][value="${show}"]`);
   if (chosen) chosen.checked = true;
   filter();
-  const target = active.id ? document.getElementById(active.id) : href ? find(`a[href="${CSS.escape(href)}"]`) : place >= 0 ? document.querySelectorAll(".card")[place]?.querySelector("button") ?? find("main h2") : null;
+  const target = active.id ? document.getElementById(active.id) : href ? find(`a[href="${CSS.escape(href)}"]`) : place >= 0 ? document.querySelectorAll(".card")[place]?.querySelector("button") ?? find("main h2") : find(".notice button");
   if (target?.tagName === "H2") target.tabIndex = -1;
   target?.focus({ preventScroll: true });
   if (active.id === "find") target.setSelectionRange(caret, caret);
@@ -51,6 +54,17 @@ function tell(title, text) {
   find("main").prepend(note);
 }
 
+document.addEventListener("click", event => {
+  const button = event.target.closest("button"), box = find("#remove");
+  if (button?.dataset.remove) {
+    const keys = Number(button.dataset.keys), warning = box.querySelector(".alert");
+    box.querySelector("[name=repo]").value = button.dataset.remove;
+    box.querySelector("h2 span").textContent = button.dataset.remove.split("/")[1];
+    warning.hidden = !keys;
+    warning.querySelector("span").textContent = keys === 1 ? "1 file" : `${keys} files`;
+    box.showModal();
+  } else if (box?.open && (button?.dataset.close !== undefined || event.target === box)) box.close();
+});
 document.addEventListener("input", filter);
 document.addEventListener("keydown", event => {
   if (event.key === "/" && !/INPUT|TEXTAREA/.test(document.activeElement.tagName) && find("#find")) { event.preventDefault(); find("#find").focus(); }
@@ -59,13 +73,14 @@ document.addEventListener("submit", async event => {
   event.preventDefault();
   const form = event.target, body = new URLSearchParams(new FormData(form));
   const active = document.activeElement; // Disabling the button takes the focus away.
-  form.querySelector("button").disabled = true;
+  const pressed = event.submitter ?? form.querySelector("button");
+  pressed.disabled = true;
   try { await swap(await fetch(form.action, { method: "POST", body }), active); }
   catch { tell("Not saved", "The connection failed. Try again."); }
-  finally { form.querySelector("button").disabled = false; }
+  finally { pressed.disabled = false; form.closest("dialog")?.close(); }
 });
 setInterval(async () => {
-  if (!document.documentElement.hasAttribute("data-busy") || document.hidden) return;
+  if (!document.documentElement.hasAttribute("data-busy") || document.hidden || find("dialog[open]")) return;
   try { await swap(await fetch(location.href)); } catch { /* Offline for a moment. The next round tries again. */ }
 }, 8000);
 filter();

@@ -10,20 +10,20 @@ const HEADERS = {
 const html = (body, status = 200, extra = {}) => new Response(body, { status, headers: { ...HEADERS, ...extra } });
 const go = place => html("", 303, { Location: place });
 
-// `groups` maps a platform to its repositories. `queue` offers overview, repository, add and mark.
+// `groups` maps a platform to its repositories. `queue` offers overview, repository, add, mark, remove and restore.
 export async function handle(request, env, groups, queue, allowed = signedIn) {
   if (!await allowed(request, env)) return html(message("Not allowed", "Sign in with the owner's account."), 403);
   const repos = Object.values(groups).flat(), url = new URL(request.url);
   if (request.method === "GET") {
     if (FILES.has(url.pathname)) return env.ASSETS.fetch(request);
-    if (url.pathname === "/") return html(overview(groups, await queue.overview(repos)));
+    if (url.pathname === "/") return html(overview(groups, await queue.overview(repos), url.searchParams.get("removed")));
     const repo = repos.find(name => url.pathname === `/r/${encodeURIComponent(name)}`);
     if (repo) {
-      const { report, marks, status } = await queue.repository(repo);
-      return html(details(repo, report, marks, status));
+      const { report, marks, status, removed } = await queue.repository(repo);
+      return html(details(repo, report, marks, status, removed));
     }
   }
-  if (request.method === "POST" && ["/scan", "/mark"].includes(url.pathname)) {
+  if (request.method === "POST" && ["/scan", "/mark", "/remove", "/restore"].includes(url.pathname)) {
     if (request.headers.get("Origin") !== env.CF_ACCESS_ORIGIN) return html(message("Refused", "This request came from another site."), 400);
     const form = await request.formData().catch(() => new FormData());
     const repo = String(form.get("repo") ?? "?"), everything = url.pathname === "/scan" && !repo;
@@ -31,6 +31,14 @@ export async function handle(request, env, groups, queue, allowed = signedIn) {
     const page = `/r/${encodeURIComponent(repo)}`;
     if (url.pathname === "/scan") {
       await queue.add(everything ? repos : [repo]);
+      return go(form.get("back") ? page : "/");
+    }
+    if (url.pathname === "/remove") {
+      await queue.remove(repo);
+      return go(`/?removed=${encodeURIComponent(repo)}`);
+    }
+    if (url.pathname === "/restore") {
+      await queue.restore(repo);
       return go(form.get("back") ? page : "/");
     }
     const state = String(form.get("state"));

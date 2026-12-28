@@ -21,6 +21,9 @@ isolation around them. It uses no AI.
 - **Packages become updates.** Instead of a list of advisories, you get the next release that none of
   the known flaws affect.
 - **Every finding names its tool.** You see which scanner reported it, its version and its rule.
+- **Attack tests** links to read-only summaries of external Shannon and Strix reports.
+  Until you add a summary, the page says “No report yet”. These counts stay separate
+  from the repository totals and never start a test.
 - **Your answers stick.** Mark a key as replaced or not real and it is settled everywhere it was
   copied. A different key always shows up again, even in the same file and line.
 - **Remove what you do not need.** A removed repository leaves the page and every scan. Its results
@@ -105,6 +108,15 @@ Open the page and press **Scan everything**. The schedule is the `crons` line in
 Reports, the queue and the container use Cloudflare's EU jurisdiction. To change that before the
 first deploy, remove `constraints` and the bucket's `jurisdiction` in `wrangler.jsonc`, the two
 `.jurisdiction("eu")` calls in `worker.mjs`, and `--jurisdiction eu` in step 3.
+
+### Optional external summaries
+
+To show the latest reviewed totals, add a top-level `reviews` object beside `groups`
+in your private `targets.json` and redeploy. For example, use
+`"reviews": { "shannon": { "date": "2026-12-23", "open": 2, "resolved": 3 } }`.
+The same fields work for `strix`. Use the review date (YYYY-MM-DD) and nonnegative
+whole numbers. Keep raw reports and sensitive details out of this file. The page
+does not import reports or update these counts automatically.
 
 ## Develop
 

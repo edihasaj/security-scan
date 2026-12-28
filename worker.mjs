@@ -53,7 +53,7 @@ export class ScanQueue extends DurableObject {
     this.queue = new Queue(ctx.storage, this.desk,
       { start: async repo => scanner.begin(repo, await this.desk.salt()), result: () => scanner.result(), stop: () => scanner.end() });
   }
-  async overview(repos) { return { ...await this.desk.overview(repos), status: await this.queue.status(), removed: await this.queue.removed() }; }
+  async overview(repos) { return { ...await this.desk.overview(repos), status: await this.queue.status(), removed: await this.queue.removed(), reviews: targets.reviews }; }
   async repository(repo) { return { ...await this.desk.repository(repo), status: await this.queue.status(), removed: (await this.queue.removed())[repo] ?? null }; }
   mark(repo, prints, state) { return this.desk.mark(repo, prints, state); }
   add(repos) { return this.queue.add(repos); }

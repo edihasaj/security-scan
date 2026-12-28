@@ -66,14 +66,27 @@ function start(items, tools) {
 
 const toolbox = tools => `<section class="toolbox" id="tools"><h2>Tools in use</h2><dl>${Object.entries(TOOLS).map(([name, tool]) =>
   `<div><dt><a rel="noreferrer" target="_blank" href="${tool.link}">${name}</a> ${escape(tools[name] ?? "")}</dt><dd><b>${tool.finds}</b> ${tool.about}</dd></div>`).join("")}` +
-  `<div class="off"><dt>No attack tool</dt><dd><b>Running apps</b> Nothing here attacks a live app or checks cloud settings, so a clean result does not prove that an app is safe.</dd></div></dl>` +
-  "<p>Both tools are open source and run in a private container on Cloudflare. Neither uses AI.</p></section>";
+  "</dl><p>Both tools run in a private Cloudflare container. Running apps and cloud settings are outside the scope of these checks.</p></section>";
+
+function reviewStatus(review) {
+  if (review == null) return "No report yet";
+  const { date, open, resolved } = review;
+  const validDay = typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+    Number.isFinite(Date.parse(date)) && new Date(date).toISOString().startsWith(date);
+  if (!validDay || ![open, resolved].every(n => Number.isSafeInteger(n) && n >= 0)) return "Summary unavailable";
+  return `<b>${open} open · ${resolved} resolved</b>Reviewed <time datetime="${date}">${date}</time>`;
+}
+
+const reviewsPanel = reviews => `<section class="toolbox" id="attack-tests" aria-labelledby="reviews-title" tabindex="-1">` +
+  `<h2 id="reviews-title">Attack tests</h2><p>These summaries come from external reports. Neither the monthly scan nor the Scan everything button runs these tools.</p>` +
+  `<dl><div><dt>Shannon</dt><dd>${reviewStatus(reviews?.shannon)}</dd></div>` +
+  `<div><dt>Strix</dt><dd>${reviewStatus(reviews?.strix)}</dd></div></dl></section>`;
 
 const leftOut = (removed, open) => removed.length ? `<details class="fold removed" id="removed"${open ? " open" : ""}><summary>Removed <span>${removed.length}</span></summary><p>Not scanned and not counted above.</p>` +
   `<ul class="cards">${removed.map(([repo, when]) => `<li class="card"><div><a href="${link(repo)}"><strong>${escape(short(repo))}</strong></a> <small>${escape(repo.split("/")[0])}, removed ${day(when)}</small></div>` +
   `<div class="actions">${button("/restore", "Restore", { repo }, "quiet", short(repo))}</div></li>`).join("")}</ul></details>` : "";
 
-export function overview(groups, { status, summaries, marks, removed = {} }, just) {
+export function overview(groups, { status, summaries, marks, removed = {}, reviews }, just) {
   const gone = Object.values(groups).flat().filter(repo => removed[repo]).map(repo => [repo, removed[repo]]).sort((a, b) => b[1].localeCompare(a[1]));
   const platforms = Object.entries(groups).map(([name, repos]) => [name, repos.filter(repo => !removed[repo])]).filter(([, repos]) => repos.length).map(([name, repos]) => [name, repos.map(repo => ({ repo, ...standing(summaries[repo], marks[repo]) }))]);
   const items = platforms.flatMap(([, list]) => list);
@@ -88,11 +101,11 @@ export function overview(groups, { status, summaries, marks, removed = {} }, jus
   const tools = items.filter(item => item.tools?.gitleaks).sort((a, b) => b.finished.localeCompare(a.finished))[0]?.tools ?? {};
   const total = state => items.filter(item => state === "failed" ? item.error : state === "keys" ? item.keys.length : item.critical).length;
   const chip = (value, label) => `<label><input type="radio" name="show" value="${value}"${value ? "" : " checked"}><span>${label}</span></label>`;
-  return shell("Security scans", tone, `<header class="field"><div class="bar"><span>Security scans</span>${button("/scan", "Scan everything", { repo: "" }, "solid")}</div>` +
+  return shell("Security scans", tone, `<header class="field"><div class="bar"><span>Security scans</span><a href="#attack-tests">Attack tests</a>${button("/scan", "Scan everything", { repo: "" }, "solid")}</div>` +
     `<h1><b>${big}</b> ${rest}</h1>${progress}${skyline(platforms, Math.max(1, ...items.map(weight)))}</header><main>${gone.some(([repo]) => repo === just) ? `<div class="notice" role="status"><span><b>${escape(short(just))}</b> is removed and will not be scanned.</span>${button("/restore", "Undo", { repo: just }, "quiet", short(just))}</div>` : ""}${start(items, tools)}<noscript><style>.tools input,.tools fieldset,.drop{display:none}</style></noscript>` +
     `<div class="tools"><h2>All repositories</h2><input type="search" id="find" placeholder="Find a repository" aria-label="Find a repository"><fieldset><legend>Show</legend>${chip("", "All")}${chip("keys", `Keys ${total("keys")}`)}` +
     `${chip("critical", `Critical ${total("critical")}`)}${total("failed") ? chip("failed", `Failed ${total("failed")}`) : ""}</fieldset></div><div id="list">${rows}<p id="none" hidden>No repository matches.</p></div>` +
-    `${leftOut(gone)}${toolbox(tools)}</main>${confirmRemove()}`, busy);
+    `${leftOut(gone)}${toolbox(tools)}${reviewsPanel(reviews)}</main>${confirmRemove()}`, busy);
 }
 
 // ---- One repository

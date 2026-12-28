@@ -330,9 +330,63 @@ test("every finding names the tool that reported it", () => {
   const found = report({ tools: { gitleaks: "8.30.1", "osv-scanner": "2.8.1" }, packages: [pack("vite")], secrets: [leak("jwt", ".env")] });
   for (const page of [overview({ Acme: [REPO] }, view({ [REPO]: found })), details(REPO, found, {}, idle)])
     assert.match(page, /Found by <a[^>]*>gitleaks<\/a> 8\.30\.1/);
-  assert.match(overview({ Acme: [REPO] }, view({ [REPO]: found })), /Tools in use.*gitleaks<\/a> 8\.30\.1.*osv-scanner<\/a> 2\.8\.1.*No attack tool/s);
+  assert.match(overview({ Acme: [REPO] }, view({ [REPO]: found })), /Tools in use.*gitleaks<\/a> 8\.30\.1.*osv-scanner<\/a> 2\.8\.1/s);
   assert.match(details(REPO, found, {}, idle), /<span class="rule">jwt<\/span>.*osv-scanner<\/a> 2\.8\.1.*<span class="rule">GHSA-1<\/span>/s);
   assert.match(details(REPO, report({ secrets: [leak("jwt", ".env")] }), {}, idle), /Found by <a[^>]*>gitleaks<\/a><\/span>/, "an older report without versions");
+});
+
+const attackTests = page => {
+  const section = page.match(/<section[^>]*\bid="attack-tests"[^>]*>[\s\S]*?<\/section>/);
+  assert.ok(section, "overview has an attack-tests section");
+  return section[0];
+};
+
+test("the overview shows a read-only external remediation summary for attack tests", () => {
+  const page = overview({ Acme: [REPO] }, { ...view({ [REPO]: report() }), reviews: { shannon: { date: "2026-12-23", open: 2, resolved: 3 } } });
+  const section = attackTests(page);
+  assert.match(section, /<h2[^>]*>Attack tests<\/h2>/);
+  assert.match(section, /Shannon[\s\S]*?2 open[\s\S]*?3 resolved[\s\S]*?2026-12-23/);
+  assert.match(section, /Strix[\s\S]*?No report yet/);
+  assert.doesNotMatch(section, /<form\b|<button\b|<input\b/i, "no launch controls in the attack-tests section");
+});
+
+test("attack tests show no report for both sources when no reviews are given", () => {
+  for (const data of [view({ [REPO]: report() }), { ...view({ [REPO]: report() }), reviews: {} }]) {
+    const section = attackTests(overview({ Acme: [REPO] }, data));
+    assert.match(section, /<h2[^>]*>Attack tests<\/h2>/);
+    assert.match(section, /Shannon[\s\S]*?No report yet/);
+    assert.match(section, /Strix[\s\S]*?No report yet/);
+    assert.equal(section.match(/No report yet/g).length, 2);
+    assert.doesNotMatch(section, /\d+ open|\d+ resolved/);
+    assert.doesNotMatch(section, /<form\b|<button\b|<input\b/i, "no launch controls in the attack-tests section");
+  }
+});
+
+test("attack tests reject invalid dates and counts without showing injected content", () => {
+  const injected = "<script>alert(1)</script>";
+  const invalid = [
+    { date: injected, open: 2, resolved: 3 },
+    { date: "2026-02-30", open: 2, resolved: 3 },
+    { date: "2023-13-01", open: 2, resolved: 3 },
+    { date: 20261223, open: 2, resolved: 3 },
+    { date: "2026-12-23", open: injected, resolved: 3 },
+    { date: "2026-12-23", open: 2, resolved: "<img src=x onerror=alert(1)>" },
+    { date: "2026-12-23", open: 2.5, resolved: 3 },
+    { date: "2026-12-23", open: -1, resolved: 3 },
+    { date: "2026-12-23", open: "2", resolved: "3" },
+    { date: "2026-12-23", open: Number.NaN, resolved: 3 },
+  ];
+  for (const shannon of invalid) {
+    const page = overview({ Acme: [REPO] }, { ...view({ [REPO]: report() }), reviews: { shannon, strix: { date: "2026-12-23", open: 1, resolved: 1 } } });
+    const section = attackTests(page);
+    const shannonEntry = section.match(/<dt>Shannon<\/dt><dd>([\s\S]*?)<\/dd>/);
+    const strixEntry = section.match(/<dt>Strix<\/dt><dd>([\s\S]*?)<\/dd>/);
+    assert.ok(shannonEntry, `Shannon entry is present: ${JSON.stringify(shannon)}`);
+    assert.ok(strixEntry, `Strix entry is present: ${JSON.stringify(shannon)}`);
+    assert.equal(shannonEntry[1], "Summary unavailable", JSON.stringify(shannon));
+    assert.doesNotMatch(section, /<script|alert\(1\)|<img|onerror=/i, JSON.stringify(shannon));
+    assert.match(strixEntry[1], /1 open[\s\S]*?1 resolved/, JSON.stringify(shannon));
+  }
 });
 
 test("the overview never calls unchecked or failed repositories clear", () => {

@@ -219,6 +219,12 @@ test("a removed repository leaves the counts and is listed for restoring", () =>
   assert.doesNotMatch(page, /Scan again|action="\/remove"/);
 });
 
+test("an answer about a key also counts on the overview", () => {
+  const key = leak("private-key", "a.pem"), data = view({ [REPO]: report({ secrets: [key] }) });
+  assert.match(overview({ Acme: [REPO] }, data), /may hold a real key/);
+  assert.match(overview({ Acme: [REPO] }, { ...data, marks: { [key.print]: "harmless" } }), /Nothing urgent/);
+});
+
 test("removing and restoring need this site and a listed repository", async () => {
   const calls = [], queue = { remove: async repo => { calls.push(["remove", repo]); }, restore: async repo => { calls.push(["restore", repo]); } };
   const post = (path, fields, origin = ORIGIN) => handle(new Request(ORIGIN + path, { method: "POST", body: new URLSearchParams(fields), headers: { Origin: origin } }), { CF_ACCESS_ORIGIN: ORIGIN }, { Acme: [REPO] }, queue, async () => true);

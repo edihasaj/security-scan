@@ -92,7 +92,7 @@ const leftOut = (removed, open) => removed.length ? `<details class="fold remove
 
 export function overview(groups, { status, summaries, marks, removed = {}, reviews }, just) {
   const gone = Object.values(groups).flat().filter(repo => removed[repo]).map(repo => [repo, removed[repo]]).sort((a, b) => b[1].localeCompare(a[1]));
-  const platforms = Object.entries(groups).map(([name, repos]) => [name, repos.filter(repo => !removed[repo])]).filter(([, repos]) => repos.length).map(([name, repos]) => [name, repos.map(repo => ({ repo, ...standing(summaries[repo], marks[repo]) }))]);
+  const platforms = Object.entries(groups).map(([name, repos]) => [name, repos.filter(repo => !removed[repo])]).filter(([, repos]) => repos.length).map(([name, repos]) => [name, repos.map(repo => ({ repo, ...standing(summaries[repo], marks) }))]);
   const items = platforms.flatMap(([, list]) => list);
   const attacks = { shannon: attackTotals(reviews?.shannon), strix: attackTotals(reviews?.strix) };
   const [tone, big, rest] = headline(items, (attacks.shannon?.open ?? 0) + (attacks.strix?.open ?? 0));

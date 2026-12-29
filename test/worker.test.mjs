@@ -283,6 +283,16 @@ test("an archived repository leaves the counts and says why", () => {
   assert.match(detail, /Scan again/, "asks GitHub again");
 });
 
+test("the overview counts archived repositories in the total", () => {
+  const groups = { Main: [REPO, "acme/two", "acme/three", "acme/four"] }, archived = { "acme/two": "2026-12-29T10:00:00Z" }, removed = { "acme/four": "2026-12-28T10:00:00Z" };
+  const page = extra => overview(groups, { ...view({ [REPO]: report() }), ...extra });
+  assert.match(page({ archived, removed }), /<p>3 repositories, 1 of them archived and skipped\. Last scanned 1 Jan\./);
+  assert.match(page({}), /<p>4 repositories\. Last scanned/);
+  const status = { running: { repo: REPO }, waiting: ["acme/two"] };
+  assert.match(page({ archived, removed, status }), /Scanning app\. 2 of 3 still to go\. Archived and skipped: 1\./);
+  assert.match(page({ status: { ...status, waiting: [] } }), /Scanning app\. Last one\./);
+});
+
 test("an answer about a key also counts on the overview", () => {
   const key = leak("private-key", "a.pem"), data = view({ [REPO]: report({ secrets: [key] }) });
   assert.match(overview({ Acme: [REPO] }, data), /may hold a real key/);

@@ -90,7 +90,7 @@ const leftOut = (removed, open) => removed.length ? `<details class="fold remove
   `<ul class="cards">${removed.map(([repo, when]) => `<li class="card"><div><a href="${link(repo)}"><strong>${escape(short(repo))}</strong></a> <small>${escape(repo.split("/")[0])}, removed ${day(when)}</small></div>` +
   `<div class="actions">${button("/restore", "Restore", { repo }, "quiet", short(repo))}</div></li>`).join("")}</ul></details>` : "";
 
-const archive = items => items.length ? `<details class="fold removed" id="archived"><summary>Archived on GitHub <span>${items.length}</span></summary><p>Not scanned and not counted above. These are the last results. A real key still works until you replace it.</p>` +
+const archive = items => items.length ? `<details class="fold removed" id="archived"><summary>Archived on GitHub <span>${items.length}</span></summary><p>Not scanned, and their findings are not counted above. These are the last results. A real key still works until you replace it.</p>` +
   `<ul class="cards">${items.map(item => `<li class="card"><div><a href="${link(item.repo)}"><strong>${escape(short(item.repo))}</strong></a> <small>${escape(item.repo.split("/")[0])}</small></div><span>${reason(item)}</span></li>`).join("")}</ul></details>` : "";
 
 export function overview(groups, { status, summaries, marks, removed = {}, archived = {}, reviews }, just) {
@@ -103,18 +103,20 @@ export function overview(groups, { status, summaries, marks, removed = {}, archi
   const [tone, big, rest] = headline(items, (attacks.shannon?.open ?? 0) + (attacks.strix?.open ?? 0));
   const left = status.waiting.length + (status.running ? 1 : 0), busy = left > 0;
   const last = items.map(item => item.finished).filter(Boolean).sort().at(-1);
-  const progress = busy ? `<p class="progress" role="status"><span style="--p:${Math.round(100 * (1 - left / Math.max(items.length, left)))}%"></span>Scanning ${escape(short(status.running?.repo ?? status.waiting[0]))}. ${left - 1 ? `${left - 1} more to go.` : "Last one."}</p>`
-    : `<p>${last ? `Last scanned ${day(last)}. ` : ""}Runs by itself on the 1st of each month.</p>`;
+  // Archived repositories stay in the total. Each one leaves the queue when its turn comes.
+  const total = items.length + resting.length, size = count(total, "repository", "repositories");
+  const progress = busy ? `<p class="progress" role="status"><span style="--p:${Math.round(100 * (1 - left / Math.max(total, left)))}%"></span>Scanning ${escape(short(status.running?.repo ?? status.waiting[0]))}. ${left > 1 ? `${left} of ${Math.max(total, left)} still to go.${resting.length ? ` Archived and skipped: ${resting.length}.` : ""}` : "Last one."}</p>`
+    : `<p>${size}${resting.length ? `, ${resting.length} of them archived and skipped` : ""}. ${last ? `Last scanned ${day(last)}. ` : ""}Runs by itself on the 1st of each month.</p>`;
   const rows = platforms.map(([name, list]) => `<section class="platform"><h3>${escape(name)} <span>${list.length}</span></h3><ul>${list.map(item =>
     `<li data-name="${escape(`${item.repo} ${name}`.toLowerCase())}" data-state="${[item.keys.length && "keys", item.critical && "critical", item.error && "failed"].filter(Boolean).join(" ")}">` +
     `<a href="${link(item.repo)}"><strong>${escape(short(item.repo))}</strong><span>${reason(item)}</span><time>${status.running?.repo === item.repo ? "scanning" : status.waiting.includes(item.repo) ? "queued" : day(item.finished)}</time></a>${opener(item.repo, item.keys.length, "drop")}</li>`).join("")}</ul></section>`).join("");
   const tools = items.filter(item => item.tools?.gitleaks).sort((a, b) => b.finished.localeCompare(a.finished))[0]?.tools ?? {};
-  const total = state => items.filter(item => state === "failed" ? item.error : state === "keys" ? item.keys.length : item.critical).length;
+  const matching = state => items.filter(item => state === "failed" ? item.error : state === "keys" ? item.keys.length : item.critical).length;
   const chip = (value, label) => `<label><input type="radio" name="show" value="${value}"${value ? "" : " checked"}><span>${label}</span></label>`;
   return shell("Security scans", tone, `<header class="field"><div class="bar"><span>Security scans</span>${button("/scan", "Scan everything", { repo: "" }, "solid")}</div>` +
     `<h1><b>${big}</b> ${rest}</h1>${progress}${skyline(platforms, Math.max(1, ...items.map(weight)))}</header><main>${gone.some(([repo]) => repo === just) ? `<div class="notice" role="status"><span><b>${escape(short(just))}</b> is removed and will not be scanned.</span>${button("/restore", "Undo", { repo: just }, "quiet", short(just))}</div>` : ""}${checks(items, tools, attacks, last)}${start(items, tools)}<noscript><style>.tools input,.tools fieldset,.drop{display:none}</style></noscript>` +
-    `<div class="tools"><h2>All repositories</h2><input type="search" id="find" placeholder="Find a repository" aria-label="Find a repository"><fieldset><legend>Show</legend>${chip("", "All")}${chip("keys", `Keys ${total("keys")}`)}` +
-    `${chip("critical", `Critical ${total("critical")}`)}${total("failed") ? chip("failed", `Failed ${total("failed")}`) : ""}</fieldset></div><div id="list">${rows}<p id="none" hidden>No repository matches.</p></div>` +
+    `<div class="tools"><h2>All repositories</h2><input type="search" id="find" placeholder="Find a repository" aria-label="Find a repository"><fieldset><legend>Show</legend>${chip("", "All")}${chip("keys", `Keys ${matching("keys")}`)}` +
+    `${chip("critical", `Critical ${matching("critical")}`)}${matching("failed") ? chip("failed", `Failed ${matching("failed")}`) : ""}</fieldset></div><div id="list">${rows}<p id="none" hidden>No repository matches.</p></div>` +
     `${archive(resting)}${leftOut(gone)}</main>${confirmRemove()}`, busy);
 }
 

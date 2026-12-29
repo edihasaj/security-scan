@@ -3,7 +3,7 @@ import test from "node:test";
 import { signedIn } from "../access.mjs";
 import { handle } from "../app.mjs";
 import { Desk } from "../desk.mjs";
-import { githubFetch, repositoryRead } from "../github.mjs";
+import { githubFetch, isArchived, repositoryRead } from "../github.mjs";
 import { keyFiles, packageUpdates, standing, summarise } from "../model.mjs";
 import { details, overview } from "../page.mjs";
 import { LIMIT_MS, PAUSE_MS, Queue } from "../queue.mjs";
@@ -23,7 +23,7 @@ function world(saved = {}) {
     put: async (key, value) => { for (const [name, item] of typeof key === "object" ? Object.entries(key) : [[key, value]]) data.set(name, item); },
     list: async ({ prefix }) => new Map([...data].filter(([key]) => key.startsWith(prefix))),
   };
-  const scanner = { job: { state: "idle" }, refuse: false,
+  const scanner = { job: { state: "idle" }, refuse: false, archived: async () => false,
     start: async repo => { log.push(`start ${repo}`); if (scanner.refuse) throw Error("no"); scanner.job = { state: "running", repo }; },
     result: async () => scanner.job, stop: async () => { log.push("stop"); scanner.job = { state: "idle" }; } };
   const reports = { get: async repo => saved[repo] ?? null, save: async (repo, value) => { saved[repo] = value; } };
@@ -217,6 +217,70 @@ test("a removed repository leaves the counts and is listed for restoring", () =>
   const page = details(REPO, report(), {}, idle, "2026-12-28T10:00:00Z");
   assert.match(page, /You removed this repository on 28 Dec/);
   assert.doesNotMatch(page, /Scan again|action="\/remove"/);
+});
+
+test("an archived repository is skipped, and scanned again once it is not", async () => {
+  const w = world({ [REPO]: report() }), says = { [REPO]: true };
+  w.scanner.archived = async repo => repo in says ? says[repo] : false;
+  await w.queue.add([REPO, "acme/two"]);
+  await w.queue.tick();
+  assert.deepEqual([w.log, Object.keys(await w.queue.archived())], [[], [REPO]], "no container for it");
+  assert.notEqual(w.storage.alarm, null);
+  await w.queue.tick();
+  assert.deepEqual(w.log, ["start acme/two"]);
+  assert.ok(w.saved[REPO], "its results stay");
+  w.scanner.job = { state: "done", repo: "acme/two", report: report({ repo: "acme/two" }) };
+  await w.queue.tick();
+  says[REPO] = null;
+  await w.queue.add([REPO]);
+  await w.queue.tick();
+  assert.deepEqual([(await w.queue.status()).running, Object.keys(await w.queue.archived())], [null, [REPO]], "no answer changes nothing");
+  says[REPO] = false;
+  await w.queue.add([REPO]);
+  await w.queue.tick();
+  assert.deepEqual([(await w.queue.status()).running.repo, await w.queue.archived()], [REPO, {}]);
+});
+
+test("a repository is scanned when GitHub does not say whether it is archived", async () => {
+  const w = world();
+  w.scanner.archived = async () => null;
+  await w.queue.add([REPO]);
+  await w.queue.tick();
+  assert.deepEqual(w.log, [`start ${REPO}`]);
+});
+
+test("changes made while GitHub answers are kept", async () => {
+  const w = world();
+  w.scanner.archived = async () => { await w.queue.remove(REPO); await w.queue.add(["acme/three"]); return true; };
+  await w.queue.add([REPO, "acme/two"]);
+  await w.queue.tick();
+  assert.deepEqual([(await w.queue.status()).waiting, await w.queue.archived()], [["acme/two", "acme/three"], {}]);
+  w.scanner.archived = async () => { await w.queue.add(["acme/four"]); return false; };
+  await w.queue.tick();
+  assert.deepEqual([(await w.queue.status()).running.repo, (await w.queue.status()).waiting], ["acme/two", ["acme/three", "acme/four"]]);
+});
+
+test("asking whether a repository is archived uses its owner's key and never guesses", async () => {
+  const sent = [], env = { GITHUB_TOKEN_ACME: "secret" };
+  const answer = (body, status = 200) => async (url, options) => { sent.push([url, options]); return new Response(body, { status }); };
+  assert.equal(await isArchived(REPO, env, answer('{"archived":true}')), true);
+  assert.equal(await isArchived(REPO, env, answer('{"archived":false}')), false);
+  assert.deepEqual([sent[0][0], sent[0][1].headers.Authorization, sent[0][1].redirect], [`https://api.github.com/repos/${REPO}`, "Bearer secret", "manual"]);
+  for (const send of [answer("{}"), answer("no json"), answer('{"archived":true}', 404), async () => { throw Error("offline"); }]) assert.equal(await isArchived(REPO, env, send), null);
+  assert.equal(await isArchived(REPO, {}, async () => assert.fail("no key, no request")), null);
+});
+
+test("an archived repository leaves the counts and says why", () => {
+  const groups = { Main: [REPO], Other: ["acme/two"] }, data = view({ [REPO]: report({ secrets: [leak("private-key", "a.pem")] }), "acme/two": report() }), when = { [REPO]: "2026-12-29T10:00:00Z" };
+  const page = overview(groups, { ...data, archived: when });
+  assert.match(page, /Nothing urgent/);
+  assert.doesNotMatch(page, /<h3>Main/);
+  assert.match(page, /Archived on GitHub <span>1<\/span>.*href="\/r\/acme%2Fapp".*1 file to check/s);
+  assert.doesNotMatch(overview(groups, { ...data, archived: when, removed: when }), /Archived on GitHub/, "a removed one is listed once");
+  assert.doesNotMatch(overview(groups, data), /Archived on GitHub/);
+  const detail = details(REPO, report(), {}, idle, null, when[REPO]);
+  assert.match(detail, /archived on GitHub, so it is not scanned/);
+  assert.match(detail, /Scan again/, "asks GitHub again");
 });
 
 test("an answer about a key also counts on the overview", () => {

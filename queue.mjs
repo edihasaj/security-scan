@@ -8,6 +8,7 @@ export const PAUSE_MS = 90_000; // A container that is being replaced or moved n
 const STARTS = 5;
 const SAFETY_MS = 5 * 60_000;
 const REMOVED = "removed:"; // Followed by a repository, holds when you removed it.
+const ARCHIVED = "archived:"; // Followed by a repository, holds when a scan first skipped it.
 
 export const slug = repo => repo.replace("/", "__");
 const fingerprints = (report, exact) => new Set([
@@ -22,9 +23,11 @@ export class Queue {
   async status() {
     return { waiting: await this.storage.get("waiting") ?? [], running: await this.storage.get("running") ?? null };
   }
-  async removed() {
-    return Object.fromEntries([...await this.storage.list({ prefix: REMOVED })].map(([key, value]) => [key.slice(REMOVED.length), value]));
+  async listed(prefix) {
+    return Object.fromEntries([...await this.storage.list({ prefix })].map(([key, value]) => [key.slice(prefix.length), value]));
   }
+  removed() { return this.listed(REMOVED); }
+  archived() { return this.listed(ARCHIVED); }
   // Skips the repository from now on. A scan that is already running may finish. Reports and answers stay.
   async remove(repo) {
     const { waiting } = await this.status();
@@ -45,7 +48,7 @@ export class Queue {
     const { waiting, running } = await this.status();
     try {
       if (running) await this.check(running);
-      else if (waiting.length) await this.begin({ repo: waiting[0], attempt: 1 }, waiting.slice(1));
+      else if (waiting.length) await this.next(waiting[0]);
     } catch (error) {
       await this.stumble();
       throw error;
@@ -69,6 +72,15 @@ export class Queue {
     console.error(`Gave up on ${running.repo} after ${errors} errors`);
     await this.storage.delete("running");
     await this.scanner.stop();
+  }
+  // Skips a repository that is archived on GitHub. It asks before every scan, so an unarchived one is scanned again.
+  async next(repo) {
+    const said = await this.scanner.archived(repo), known = await this.storage.get(ARCHIVED + repo);
+    const { waiting } = await this.status();
+    if (waiting[0] !== repo) return; // You removed it while GitHub was answering.
+    if (said ?? Boolean(known)) return this.storage.put({ [ARCHIVED + repo]: known ?? new Date(this.clock()).toISOString(), waiting: waiting.slice(1) });
+    if (known) await this.storage.delete(ARCHIVED + repo);
+    await this.begin({ repo, attempt: 1 }, waiting.slice(1));
   }
   async begin(job, waiting) {
     const running = { ...job, since: this.clock() };

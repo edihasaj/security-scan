@@ -19,12 +19,12 @@ const reports = Object.fromEntries(Object.values(groups).flat().map((repo, index
   packages: index % 9 === 7 ? [] : FLAWS.slice(index * 5 % 7, index * 5 % 7 + index * 3 % 5).map(([name, version, level, fix], flaw) => ({ package: name, version, level, fix, score: "9.1", id: `GHSA-demo-${flaw}`, title: `Invented flaw in ${name}`, file: "package-lock.json" })),
   secrets: (KEYS[repo.slice(5)] ?? []).map(([rule, file, line]) => ({ rule, file, line, commit: "", date: "", current: true, print: `${rule}-${file}-${line}`.replace(/\W/g, "") })) }]));
 
-const data = new Map();
+const data = new Map(["acme/deploy-scripts", "acme/docs", "acme/maps"].map(repo => [`archived:${repo}`, "2026-12-27T19:00:00Z"]));
 let status = { waiting: [], running: null };
 const storage = { get: async key => data.get(key), put: async (key, value) => { for (const [name, item] of typeof key === "object" ? Object.entries(key) : [[key, value]]) data.set(name, item); }, delete: async key => data.delete(key),
   list: async ({ prefix }) => new Map([...data].filter(([key]) => key.startsWith(prefix))) };
 const desk = new Desk(storage, { get: async repo => reports[repo] ?? null }), list = new Queue(storage);
-const queue = { overview: async repos => ({ ...await desk.overview(repos), status, removed: await list.removed(), reviews: { shannon: { date: "2026-12-23", open: 2, resolved: 3 } } }), repository: async repo => ({ ...await desk.repository(repo), status, removed: (await list.removed())[repo] ?? null }), remove: repo => list.remove(repo), restore: repo => list.restore(repo), mark: (...answer) => desk.mark(...answer),
+const queue = { overview: async repos => ({ ...await desk.overview(repos), status, removed: await list.removed(), archived: await list.archived(), reviews: { shannon: { date: "2026-12-23", open: 2, resolved: 3 } } }), repository: async repo => ({ ...await desk.repository(repo), status, removed: (await list.removed())[repo] ?? null, archived: (await list.archived())[repo] ?? null }), remove: repo => list.remove(repo), restore: repo => list.restore(repo), mark: (...answer) => desk.mark(...answer),
   add: async ([repo, ...waiting]) => { status = { running: { repo }, waiting }; setTimeout(() => { status = { waiting: [], running: null }; }, 20_000); } };
 const ASSETS = { fetch: async request => {
   const { pathname } = new URL(request.url);

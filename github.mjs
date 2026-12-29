@@ -11,6 +11,22 @@ export function repositoryRead(method, address, repos) {
   return repos.find(repo => url.pathname === `/${repo}.git/${expected[0]}`) ?? null;
 }
 
+// Asks GitHub whether a repository is archived. Null means that GitHub did not say.
+export async function isArchived(repo, env, send = fetch) {
+  const token = env[secretName(repo.split("/")[0])];
+  if (!token) return null;
+  try {
+    const response = await send(`https://api.github.com/repos/${repo}`, { redirect: "manual", signal: AbortSignal.timeout(10_000),
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "User-Agent": "security-scan" } });
+    if (!response.ok) {
+      console.log(`GitHub answered ${response.status} when asked whether ${repo} is archived`);
+      return null;
+    }
+    const { archived } = await response.json();
+    return typeof archived === "boolean" ? archived : null;
+  } catch { return null; }
+}
+
 export async function githubFetch(request, env, repos, send = fetch) {
   const repo = repositoryRead(request.method, request.url, repos);
   if (!repo) return new Response("Not allowed", { status: 403 });

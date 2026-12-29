@@ -90,9 +90,14 @@ const leftOut = (removed, open) => removed.length ? `<details class="fold remove
   `<ul class="cards">${removed.map(([repo, when]) => `<li class="card"><div><a href="${link(repo)}"><strong>${escape(short(repo))}</strong></a> <small>${escape(repo.split("/")[0])}, removed ${day(when)}</small></div>` +
   `<div class="actions">${button("/restore", "Restore", { repo }, "quiet", short(repo))}</div></li>`).join("")}</ul></details>` : "";
 
-export function overview(groups, { status, summaries, marks, removed = {}, reviews }, just) {
+const archive = items => items.length ? `<details class="fold removed" id="archived"><summary>Archived on GitHub <span>${items.length}</span></summary><p>Not scanned and not counted above. These are the last results. A real key still works until you replace it.</p>` +
+  `<ul class="cards">${items.map(item => `<li class="card"><div><a href="${link(item.repo)}"><strong>${escape(short(item.repo))}</strong></a> <small>${escape(item.repo.split("/")[0])}</small></div><span>${reason(item)}</span></li>`).join("")}</ul></details>` : "";
+
+export function overview(groups, { status, summaries, marks, removed = {}, archived = {}, reviews }, just) {
   const gone = Object.values(groups).flat().filter(repo => removed[repo]).map(repo => [repo, removed[repo]]).sort((a, b) => b[1].localeCompare(a[1]));
-  const platforms = Object.entries(groups).map(([name, repos]) => [name, repos.filter(repo => !removed[repo])]).filter(([, repos]) => repos.length).map(([name, repos]) => [name, repos.map(repo => ({ repo, ...standing(summaries[repo], marks) }))]);
+  const stand = repo => ({ repo, ...standing(summaries[repo], marks) });
+  const resting = Object.values(groups).flat().filter(repo => archived[repo] && !removed[repo]).map(stand);
+  const platforms = Object.entries(groups).map(([name, repos]) => [name, repos.filter(repo => !removed[repo] && !archived[repo])]).filter(([, repos]) => repos.length).map(([name, repos]) => [name, repos.map(stand)]);
   const items = platforms.flatMap(([, list]) => list);
   const attacks = { shannon: attackTotals(reviews?.shannon), strix: attackTotals(reviews?.strix) };
   const [tone, big, rest] = headline(items, (attacks.shannon?.open ?? 0) + (attacks.strix?.open ?? 0));
@@ -110,7 +115,7 @@ export function overview(groups, { status, summaries, marks, removed = {}, revie
     `<h1><b>${big}</b> ${rest}</h1>${progress}${skyline(platforms, Math.max(1, ...items.map(weight)))}</header><main>${gone.some(([repo]) => repo === just) ? `<div class="notice" role="status"><span><b>${escape(short(just))}</b> is removed and will not be scanned.</span>${button("/restore", "Undo", { repo: just }, "quiet", short(just))}</div>` : ""}${checks(items, tools, attacks, last)}${start(items, tools)}<noscript><style>.tools input,.tools fieldset,.drop{display:none}</style></noscript>` +
     `<div class="tools"><h2>All repositories</h2><input type="search" id="find" placeholder="Find a repository" aria-label="Find a repository"><fieldset><legend>Show</legend>${chip("", "All")}${chip("keys", `Keys ${total("keys")}`)}` +
     `${chip("critical", `Critical ${total("critical")}`)}${total("failed") ? chip("failed", `Failed ${total("failed")}`) : ""}</fieldset></div><div id="list">${rows}<p id="none" hidden>No repository matches.</p></div>` +
-    `${leftOut(gone)}</main>${confirmRemove()}`, busy);
+    `${archive(resting)}${leftOut(gone)}</main>${confirmRemove()}`, busy);
 }
 
 // ---- One repository
@@ -139,13 +144,14 @@ function packageCard(item) {
     `<b class="${escape(item.level)}">${escape(item.level)}</b><small>${count(item.advisories.length, "flaw")}</small></summary><ul>${flaws}</ul><p>In ${item.files.map(file => `<code>${escape(file)}</code>`).join(", ")}</p></details></li>`;
 }
 
-export function details(repo, report, marks, status, removed = null) {
+export function details(repo, report, marks, status, removed = null, archived = null) {
   const queued = status.running?.repo === repo ? "Scanning now" : status.waiting.includes(repo) ? "Waiting to be scanned" : "";
   const controls = keys => removed ? button("/restore", "Restore", { repo, back: "1" }, "solid")
     : `<div class="actions">${opener(repo, keys, "outline")}${queued ? `<span role="status">${queued}</span>` : button("/scan", "Scan again", { repo, back: "1" }, "solid")}</div>`;
   const top = (big, rest, keys = 0) => `<header class="field small"><div class="bar"><a href="/">All repositories</a>${controls(keys)}</div>` +
     `<h1><b>${escape(short(repo))}</b> ${big}</h1><p>${rest}</p></header>`;
-  const away = removed ? `<p class="alert"><b>You removed this repository on ${day(removed)}.</b> It is not scanned any more, so these results can be out of date.</p>` : "";
+  const away = removed ? `<p class="alert"><b>You removed this repository on ${day(removed)}.</b> It is not scanned any more, so these results can be out of date.</p>`
+    : archived ? `<p class="alert"><b>This repository is archived on GitHub, so it is not scanned.</b> These results can be out of date. A real key in it still works until you replace it.</p>` : "";
   const failed = away + (report?.error ? `<p class="alert"><b>The last scan failed.</b> ${escape(report.error)}${report.packages ? " The results below are older." : ""}</p>` : "");
   if (!report?.packages) return shell(repo, "calm", `${top("has no results yet.", "")}<main>${failed}</main>${removed ? "" : confirmRemove(repo)}`, Boolean(queued));
 

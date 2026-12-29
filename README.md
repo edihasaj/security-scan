@@ -40,6 +40,10 @@ Shannon and Strix are separate programs that you install and run yourself. See
 - **Remove what you do not need.** A removed repository leaves the page and every scan. Its results
   and your answers stay, and **Removed** at the bottom of the page restores it.
 
+- **Archived repositories are skipped.** The scan asks GitHub just before each repository. An archived one
+  leaves the counts and is listed under **Archived on GitHub** with its last results. A real key in it
+  still works, so replace it there too. An unarchived repository is scanned again by itself.
+
 ## How it works
 
 ```text

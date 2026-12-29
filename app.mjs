@@ -19,8 +19,8 @@ export async function handle(request, env, groups, queue, allowed = signedIn) {
     if (url.pathname === "/") return html(overview(groups, await queue.overview(repos), url.searchParams.get("removed")));
     const repo = repos.find(name => url.pathname === `/r/${encodeURIComponent(name)}`);
     if (repo) {
-      const { report, marks, status, removed } = await queue.repository(repo);
-      return html(details(repo, report, marks, status, removed));
+      const { report, marks, status, removed, archived } = await queue.repository(repo);
+      return html(details(repo, report, marks, status, removed, archived));
     }
   }
   if (request.method === "POST" && ["/scan", "/mark", "/remove", "/restore"].includes(url.pathname)) {

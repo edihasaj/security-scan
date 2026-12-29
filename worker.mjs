@@ -2,7 +2,7 @@ import { Container } from "@cloudflare/containers";
 import { DurableObject } from "cloudflare:workers";
 import { handle } from "./app.mjs";
 import { Desk } from "./desk.mjs";
-import { githubFetch } from "./github.mjs";
+import { githubFetch, isArchived } from "./github.mjs";
 import { Queue, slug } from "./queue.mjs";
 import targets from "./targets.json";
 
@@ -51,10 +51,10 @@ export class ScanQueue extends DurableObject {
     const scanner = env.SCANNER.jurisdiction("eu").getByName("one");
     this.desk = new Desk(ctx.storage, reportStore(env.REPORTS));
     this.queue = new Queue(ctx.storage, this.desk,
-      { start: async repo => scanner.begin(repo, await this.desk.salt()), result: () => scanner.result(), stop: () => scanner.end() });
+      { archived: repo => isArchived(repo, env), start: async repo => scanner.begin(repo, await this.desk.salt()), result: () => scanner.result(), stop: () => scanner.end() });
   }
-  async overview(repos) { return { ...await this.desk.overview(repos), status: await this.queue.status(), removed: await this.queue.removed(), reviews: targets.reviews }; }
-  async repository(repo) { return { ...await this.desk.repository(repo), status: await this.queue.status(), removed: (await this.queue.removed())[repo] ?? null }; }
+  async overview(repos) { return { ...await this.desk.overview(repos), status: await this.queue.status(), removed: await this.queue.removed(), archived: await this.queue.archived(), reviews: targets.reviews }; }
+  async repository(repo) { return { ...await this.desk.repository(repo), status: await this.queue.status(), removed: (await this.queue.removed())[repo] ?? null, archived: (await this.queue.archived())[repo] ?? null }; }
   mark(repo, prints, state) { return this.desk.mark(repo, prints, state); }
   add(repos) { return this.queue.add(repos); }
   remove(repo) { return this.queue.remove(repo); }

@@ -37,6 +37,24 @@ class Parsing(unittest.TestCase):
         self.assertEqual([(item["id"], item["title"], item["fix"]) for item in scan.parse_osv(report, Path("/c"))],
                          [("GHSA-x", "Bad thing", "5.4.20"), ("GHSA-z", "Bad thing", "")])
 
+    def test_leaves_out_a_flaw_fixed_outside_the_registry(self):
+        def reported(version, known, *more, events=({"introduced": "0"},)):
+            affected = {"package": {"name": "xlsx"}, "ranges": [{"type": "SEMVER", "events": list(events)}],
+                        "database_specific": {"last_known_affected_version_range": known} if known else {}}
+            report = {"results": [{"source": {"path": "/c/lock"}, "packages": [{"package": {"name": "xlsx", "version": version},
+                      "groups": [{"ids": ["GHSA-x", "GHSA-y"], "max_severity": "7.8"}], "vulnerabilities": [{"id": "GHSA-x", "affected": [affected]}, *more]}]}]}
+            return bool(scan.parse_osv(report, Path("/c")))
+        self.assertFalse(reported("0.20.3", "< 0.20.2"))
+        self.assertFalse(reported("0.20.2", "< 0.20.2"))
+        self.assertTrue(reported("0.20.1", "< 0.20.2"))
+        self.assertTrue(reported("0.20.2", "<= 0.20.2"))
+        # Anything unclear stays reported.
+        self.assertTrue(reported("0.20.3", ""))
+        self.assertTrue(reported("0.20.3", ">= 0.19.0, < 0.20.2"))
+        self.assertTrue(reported("0.20.2-rc.1", "< 0.20.2"))
+        self.assertTrue(reported("0.20.3", "< 0.20.2", {"id": "GHSA-y"}))
+        self.assertTrue(reported("0.20.3", "< 0.20.2", events=({"introduced": "0"}, {"fixed": "0.20.4"})))
+
     def test_names_manifests_that_were_only_partly_checked(self):
         output = ("failed resolution for tmp/scan-1/clone/api/pom.xml: failed resolving {Maven:a:b[Concrete:1] {}}: no answer\n"
                   "Error running transitivedependency/pomxml enricher: failed resolution for tmp/scan-1/clone/api/pom.xml: failed\n")

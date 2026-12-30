@@ -75,6 +75,10 @@ archives, and obeys an inline `gitleaks:allow` comment.
 Packages are checked most reliably from a lockfile. For `requirements.txt` and `pom.xml`, indirect
 packages are looked up online, and the page says so when that fails.
 
+Some fixes never reach the package registry, so the advisory names no fixed version. If it names the
+last range known to be affected and the installed release is past that range, the flaw is left out.
+SheetJS (`xlsx`) from its own download site is the usual case.
+
 Many "possible secrets" are test values, so each one needs a human look. A clean
 result does not prove that an app is safe.
 

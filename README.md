@@ -5,6 +5,16 @@ vulnerable packages, once a month or when you press a button. It runs on your ow
 Cloudflare account. Beside it, you can attack a throwaway copy of an app with two AI
 tools and keep their totals on the same page.
 
+## Set up with your AI agent
+
+Paste this into your AI agent and let it do the setup:
+
+```text
+Set me up on security-scan: https://raw.githubusercontent.com/edihasaj/security-scan/main/agent-ready.md
+```
+
+Or open the [agent-ready guide](https://raw.githubusercontent.com/edihasaj/security-scan/main/agent-ready.md) directly.
+
 ![The overview page, with invented example repositories](docs/page.png)
 
 Four open-source tools do the finding:

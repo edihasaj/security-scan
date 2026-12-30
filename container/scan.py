@@ -102,6 +102,23 @@ def is_affected(version: str, events: list[dict[str, str]]) -> bool:
     return affected
 
 
+def is_past(package: dict[str, str], advisory: dict[str, Any]) -> bool:
+    """Whether a release fixed outside the registry is installed. Such an advisory names no fixed version, only the last range known to be affected."""
+    installed = package.get("version", "")
+    matching = [affected for affected in advisory.get("affected") or [] if plain(affected.get("package", {}).get("name", "")) == plain(package["name"])]
+    if not matching or not numbers(installed) or PRERELEASE.search(installed):
+        return False
+    for affected in matching:
+        known = (affected.get("database_specific") or {}).get("last_known_affected_version_range") or ""
+        limit = re.fullmatch(r"(<=?) ?(\d+(?:\.\d+)*)", known)
+        ended = any("fixed" in event or "last_affected" in event for span in affected.get("ranges") or [] for event in span.get("events") or [])
+        if ended or affected.get("versions") or not limit:
+            return False
+        if numbers(installed) < numbers(limit[2]) or (limit[1] == "<=" and numbers(installed) == numbers(limit[2])):
+            return False
+    return True
+
+
 def safe_version(package: dict[str, str], advisories: list[dict[str, Any]]) -> tuple[str, set[str]]:
     """The first later release that none of the fixable advisories affect, and the IDs of those advisories."""
     installed = numbers(package.get("version", ""))
@@ -121,6 +138,8 @@ def parse_osv(report: dict[str, Any] | None, root: Path) -> list[dict[str, Any]]
             fix, fixable = safe_version(package, entry.get("vulnerabilities") or [])
             for group in entry.get("groups") or []:
                 advisories = [item for item in entry.get("vulnerabilities") or [] if item.get("id") in group["ids"]]
+                if advisories and all(is_past(package, item) for item in advisories):
+                    continue
                 found.append({
                     "level": level(group.get("max_severity") or "", group["ids"]),
                     "score": group.get("max_severity") or "",

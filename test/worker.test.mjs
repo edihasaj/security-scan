@@ -498,7 +498,7 @@ test("every repository is listed once, under one platform", async () => {
 });
 
 test("only a valid Cloudflare Access token for this app signs in", async context => {
-  const settings = { CF_ACCESS_TEAM_DOMAIN: "team.cloudflareaccess.com", CF_ACCESS_AUD: "app", CF_ACCESS_ORIGIN: ORIGIN };
+  const settings = { CF_ACCESS_TEAM_DOMAIN: "team.cloudflareaccess.com", CF_ACCESS_AUD: "app", CF_ACCESS_ORIGIN: ORIGIN, OWNER_EMAILS: "Me@example.com, two@example.com" };
   const algorithm = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) };
   const [real, other] = await Promise.all([1, 2].map(() => crypto.subtle.generateKey(algorithm, true, ["sign", "verify"])));
   const jwk = { ...await crypto.subtle.exportKey("jwk", real.publicKey), kid: "one" };
@@ -506,7 +506,7 @@ test("only a valid Cloudflare Access token for this app signs in", async context
   const encode = value => Buffer.from(value).toString("base64url");
   const token = async (claims = {}, key = real.privateKey, header = {}) => {
     const now = Date.now() / 1000;
-    const body = `${encode(JSON.stringify({ alg: "RS256", kid: "one", ...header }))}.${encode(JSON.stringify({ iss: "https://team.cloudflareaccess.com", aud: ["app"], exp: now + 60, ...claims }))}`;
+    const body = `${encode(JSON.stringify({ alg: "RS256", kid: "one", ...header }))}.${encode(JSON.stringify({ iss: "https://team.cloudflareaccess.com", aud: ["app"], exp: now + 60, email: "me@example.com", ...claims }))}`;
     return `${body}.${encode(new Uint8Array(await crypto.subtle.sign(algorithm.name, key, new TextEncoder().encode(body))))}`;
   };
   const enter = async (jwt, env = settings, origin = ORIGIN, extra = {}) =>
@@ -521,9 +521,8 @@ test("only a valid Cloudflare Access token for this app signs in", async context
   assert.equal(await enter(await token({}, real.privateKey, { alg: "none" })), false);
   assert.equal(await enter(await token(), settings, "https://other.example"), false);
   assert.equal(await enter(await token(), settings, ORIGIN, { Origin: "https://evil.example" }), false);
-  const owned = { ...settings, OWNER_EMAILS: "Me@example.com, two@example.com" };
-  assert.equal(await enter(await token({ email: "me@example.com" }), owned), true);
-  assert.equal(await enter(await token({ email: "other@example.com" }), owned), false);
-  assert.equal(await enter(await token(), owned), false);
+  assert.equal(await enter(await token({ email: "two@example.com" })), true);
+  assert.equal(await enter(await token({ email: "other@example.com" })), false);
+  assert.equal(await enter(await token({ email: undefined })), false);
   for (const name of Object.keys(settings)) assert.equal(await enter(await token(), { ...settings, [name]: "" }), false, name);
 });

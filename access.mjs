@@ -20,7 +20,7 @@ async function validToken(token, domain, audience, owners) {
   const header = json(head), claims = json(body), now = Date.now() / 1000;
   if (header.alg !== "RS256" || claims.iss !== `https://${domain}` || ![claims.aud].flat().includes(audience)) return false;
   if (!Number.isFinite(claims.exp) || claims.exp <= now || (claims.nbf && claims.nbf > now)) return false;
-  if (owners.length && !owners.includes(String(claims.email).toLowerCase())) return false;
+  if (!owners.includes(String(claims.email).toLowerCase())) return false;
   const jwk = (await signingKeys(domain)).find(key => key.kid === header.kid);
   if (!jwk) return false;
   const algorithm = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
@@ -31,7 +31,7 @@ async function validToken(token, domain, audience, owners) {
 export async function signedIn(request, env) {
   const { CF_ACCESS_TEAM_DOMAIN: domain, CF_ACCESS_AUD: audience, CF_ACCESS_ORIGIN: origin, OWNER_EMAILS = "" } = env;
   const owners = OWNER_EMAILS.toLowerCase().split(",").map(email => email.trim()).filter(Boolean);
-  if (!audience || !origin || !/^[a-z0-9-]+\.cloudflareaccess\.com$/.test(domain ?? "")) return false;
+  if (!owners.length || !audience || !origin || !/^[a-z0-9-]+\.cloudflareaccess\.com$/.test(domain ?? "")) return false;
   if (new URL(request.url).origin !== origin) return false;
   const sender = request.headers.get("Origin");
   if (sender !== null && sender !== origin) return false;
